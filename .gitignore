@@ -1,0 +1,27 @@
+# Node
+node_modules/
+dist/
+coverage/
+.npm-cache/
+*.local
+
+# Rust / Tauri
+**/target/
+src-tauri/gen/
+
+# Tooling scratch
+.tmp/
+*.log
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Installed agent skills are restored from skills-lock.json
+.agents/skills/
+
+# Library crate lock files
+src-tauri/crates/*/Cargo.lock

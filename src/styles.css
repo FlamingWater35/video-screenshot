@@ -1,0 +1,389 @@
+@import "@fontsource-variable/space-grotesk";
+@import "@fontsource-variable/jetbrains-mono";
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Space Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, "SFMono-Regular", Menlo, monospace;
+
+  --color-void: #07080a;
+  --color-ink: #0b0d10;
+  --color-panel: #101318;
+  --color-raised: #161a20;
+  --color-line: #272c34;
+  --color-line-soft: #1b2027;
+  --color-text: #ece9e3;
+  --color-muted: #969ba4;
+  --color-faint: #626871;
+  --color-amber: #f3a33a;
+  --color-amber-hi: #ffc46b;
+  --color-amber-dim: #6d4a1e;
+  --color-danger: #ef7361;
+  --color-ok: #7ec99b;
+
+  --radius-panel: 16px;
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    --shell-pad: 16px;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: transparent;
+    color: var(--color-text);
+    font-family: var(--font-sans);
+    font-feature-settings:
+      "ss01" 1,
+      "cv01" 1;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    overflow: hidden;
+    user-select: none;
+  }
+
+  input,
+  textarea {
+    user-select: text;
+  }
+
+  button {
+    font: inherit;
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--color-amber) 32%, transparent);
+    color: #fff;
+  }
+
+  :focus-visible {
+    outline: 2px solid color-mix(in oklab, var(--color-amber) 70%, transparent);
+    outline-offset: 2px;
+  }
+
+  input[type="range"] {
+    accent-color: var(--color-amber);
+  }
+}
+
+@layer components {
+  .app-shell {
+    position: relative;
+    display: flex;
+    height: 100dvh;
+    width: 100vw;
+    flex-direction: column;
+    overflow: hidden;
+    background: transparent;
+  }
+
+  .stage-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    background:
+      radial-gradient(120% 90% at 50% 0%, rgba(243, 163, 58, 0.09), transparent 60%),
+      radial-gradient(80% 70% at 50% 110%, rgba(21, 26, 33, 0.9), transparent 70%),
+      var(--color-void);
+    transition: opacity 520ms ease;
+  }
+
+  .app-shell[data-has-media="true"] .stage-backdrop {
+    opacity: 0;
+  }
+
+  .edge-shade {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    pointer-events: none;
+    background:
+      linear-gradient(to bottom, rgba(4, 5, 7, 0.72), transparent 132px),
+      linear-gradient(to top, rgba(4, 5, 7, 0.82), transparent 190px);
+  }
+
+  .panel-surface {
+    background: color-mix(in oklab, var(--color-panel) 86%, transparent);
+    border: 1px solid color-mix(in oklab, var(--color-line) 80%, transparent);
+    backdrop-filter: blur(22px) saturate(140%);
+    -webkit-backdrop-filter: blur(22px) saturate(140%);
+    box-shadow:
+      0 1px 0 0 rgba(255, 255, 255, 0.04) inset,
+      0 24px 70px -30px rgba(0, 0, 0, 0.9);
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    padding: 0.5rem 0.85rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    color: var(--color-text);
+    transition:
+      background-color 140ms ease,
+      border-color 140ms ease,
+      color 140ms ease,
+      transform 140ms ease;
+  }
+
+  .btn:active {
+    transform: translateY(1px);
+  }
+
+  .btn-primary {
+    background: linear-gradient(180deg, var(--color-amber-hi), var(--color-amber));
+    color: #1c1408;
+    border-color: color-mix(in oklab, var(--color-amber) 60%, #000);
+    box-shadow: 0 10px 30px -12px rgba(243, 163, 58, 0.7);
+  }
+
+  .btn-primary:hover {
+    filter: brightness(1.05);
+  }
+
+  .btn-ghost {
+    background: rgba(255, 255, 255, 0.03);
+    border-color: color-mix(in oklab, var(--color-line) 72%, transparent);
+    color: var(--color-text);
+  }
+
+  .btn-ghost:hover {
+    background: rgba(255, 255, 255, 0.07);
+    border-color: var(--color-line);
+  }
+
+  .btn-quiet {
+    background: transparent;
+    border-color: transparent;
+    color: var(--color-muted);
+  }
+
+  .btn-quiet:hover {
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--color-text);
+  }
+
+  .btn[disabled],
+  .btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.4;
+  }
+
+  .icon-btn {
+    display: inline-flex;
+    height: 34px;
+    width: 34px;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9px;
+    color: var(--color-muted);
+    transition:
+      color 140ms ease,
+      background-color 140ms ease;
+  }
+
+  .icon-btn:hover {
+    background: rgba(255, 255, 255, 0.07);
+    color: var(--color-text);
+  }
+
+  .icon-btn[data-active="true"] {
+    color: var(--color-amber);
+    background: color-mix(in oklab, var(--color-amber) 14%, transparent);
+  }
+
+  .keycap {
+    display: inline-flex;
+    min-width: 1.45rem;
+    align-items: center;
+    justify-content: center;
+    border-radius: 5px;
+    border: 1px solid color-mix(in oklab, var(--color-line) 90%, transparent);
+    border-bottom-width: 2px;
+    background: rgba(255, 255, 255, 0.04);
+    padding: 0.05rem 0.35rem;
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    line-height: 1.25rem;
+    color: var(--color-muted);
+  }
+
+  .timecode {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1;
+    letter-spacing: -0.03em;
+  }
+
+  .field {
+    width: 100%;
+    border-radius: 9px;
+    border: 1px solid color-mix(in oklab, var(--color-line) 85%, transparent);
+    background: rgba(5, 6, 8, 0.5);
+    padding: 0.5rem 0.65rem;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    color: var(--color-text);
+    transition:
+      border-color 140ms ease,
+      background-color 140ms ease;
+  }
+
+  .field::placeholder {
+    color: var(--color-faint);
+  }
+
+  .field:focus {
+    outline: none;
+    border-color: color-mix(in oklab, var(--color-amber) 55%, transparent);
+    background: rgba(8, 9, 12, 0.8);
+  }
+
+  .hairline {
+    border-color: color-mix(in oklab, var(--color-line) 70%, transparent);
+  }
+
+  .tab-pill {
+    border-radius: 8px;
+    padding: 0.4rem 0.7rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--color-muted);
+    transition:
+      background-color 140ms ease,
+      color 140ms ease;
+  }
+
+  .tab-pill:hover {
+    color: var(--color-text);
+  }
+
+  .tab-pill[data-active="true"] {
+    background: rgba(255, 255, 255, 0.07);
+    color: var(--color-text);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06) inset;
+  }
+
+  .scroll-area {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+    overscroll-behavior: contain;
+  }
+
+  .scroll-area::-webkit-scrollbar {
+    width: 8px;
+  }
+
+  .scroll-area::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+  }
+}
+
+@layer utilities {
+  .drag-region {
+    -webkit-app-region: drag;
+    app-region: drag;
+  }
+
+  .no-drag {
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+  }
+
+  .text-shadow-soft {
+    text-shadow: 0 1px 18px rgba(0, 0, 0, 0.55);
+  }
+
+  .sprockets {
+    background-image: repeating-linear-gradient(
+      90deg,
+      transparent 0 6px,
+      rgba(255, 255, 255, 0.12) 6px 9px,
+      transparent 9px 15px
+    );
+  }
+}
+
+@keyframes capture-flash {
+  0% {
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.82;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes pulse-amber {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.animate-capture-flash {
+  animation: capture-flash 460ms ease-out forwards;
+}
+
+.animate-toast-in {
+  animation: toast-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.animate-drawer-in {
+  animation: drawer-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.animate-pulse-amber {
+  animation: pulse-amber 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

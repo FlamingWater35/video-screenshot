@@ -1,0 +1,277 @@
+/**
+ * Small shared chrome for the transport dock.
+ *
+ * The dock has three dropdowns (speed, subtitles, audio) and a lot of icon-only
+ * controls, so tooltips and menu behaviour live here instead of being rebuilt
+ * three times. Everything is hand-rolled: the app ships no UI kit beyond the
+ * primitives in `components/ui`.
+ */
+
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import { Check, ChevronDown } from "lucide-react";
+
+import { cn } from "@/components/ui/primitives";
+
+interface TipProps {
+  label: string;
+  /** Short secondary line — usually the keybinding hint. */
+  hint?: string;
+  children: ReactNode;
+  className?: string;
+}
+
+/**
+ * Hover/focus tooltip that sits above a control.
+ *
+ * Deliberately not `title`: the native tooltip cannot show a keycap and would
+ * double up with this one, so callers pass an empty `title` on the control.
+ */
+export function Tip({ label, hint, children, className }: TipProps) {
+  return (
+    <span className={cn("group/tip relative inline-flex", className)}>
+      {children}
+      <span
+        role="tooltip"
+        className="pointer-events-none absolute bottom-[calc(100%_+_9px)] left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-md border border-line/80 bg-[#0b0e12]/95 px-2 py-1 text-[0.625rem] leading-none text-muted opacity-0 shadow-[0_14px_32px_-16px_rgba(0,0,0,0.95)] transition-opacity duration-150 group-hover/tip:opacity-100 group-focus-within/tip:opacity-100"
+      >
+        <span>{label}</span>
+        {hint ? (
+          <span className="timecode rounded-[4px] border border-line/80 bg-white/[0.05] px-1 py-0.5 text-[0.5625rem] text-faint">
+            {hint}
+          </span>
+        ) : null}
+      </span>
+    </span>
+  );
+}
+
+interface MenuProps {
+  /** Accessible name for the trigger and the menu itself. */
+  label: string;
+  icon: ReactNode;
+  /** Optional visible label, shown only when the dock has room. */
+  text?: string;
+  /** Current value, rendered in mono next to the icon. */
+  value?: ReactNode;
+  disabled?: boolean;
+  /** Amber accent for a non-default state (e.g. speed ≠ 1). */
+  active?: boolean;
+  width?: number;
+  align?: "start" | "end";
+  children: (close: () => void) => ReactNode;
+}
+
+/**
+ * Trigger button + anchored panel.
+ *
+ * Closes on outside pointerdown, Escape (restoring focus) and Tab. Opens with
+ * ArrowDown/ArrowUp and moves the caret to the selected item, so the menus are
+ * usable from the keyboard alone.
+ */
+export function Menu({
+  label,
+  icon,
+  text,
+  value,
+  disabled,
+  active,
+  width = 264,
+  align = "end",
+  children,
+}: MenuProps) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const panelId = useId();
+
+  const close = useCallback(() => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const onPointerDown = (event: PointerEvent): void => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (panelRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      close();
+    };
+
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [open, close]);
+
+  useEffect(() => {
+    if (!open) return;
+    const frame = window.requestAnimationFrame(() => {
+      const panel = panelRef.current;
+      if (!panel) return;
+      const selected = panel.querySelector<HTMLElement>('[data-selected="true"]');
+      const first = panel.querySelector<HTMLElement>('[role^="menuitem"]');
+      (selected ?? first)?.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [open]);
+
+  const onPanelKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    const items = Array.from(
+      panel.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]'),
+    );
+    if (items.length === 0) return;
+
+    const index = items.indexOf(document.activeElement as HTMLElement);
+    const move = (next: number): void => {
+      event.preventDefault();
+      items[(next + items.length) % items.length]?.focus();
+    };
+
+    switch (event.key) {
+      case "ArrowDown":
+        move(index + 1);
+        break;
+      case "ArrowUp":
+        move(index < 0 ? items.length - 1 : index - 1);
+        break;
+      case "Home":
+        move(0);
+        break;
+      case "End":
+        move(items.length - 1);
+        break;
+      case "Escape":
+        event.preventDefault();
+        close();
+        break;
+      case "Tab":
+        setOpen(false);
+        break;
+      default:
+        break;
+    }
+  };
+
+  const onTriggerKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>): void => {
+    if (disabled) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      setOpen(true);
+    }
+  };
+
+  return (
+    <div className="relative inline-flex shrink-0">
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        aria-label={label}
+        title={label}
+        disabled={disabled}
+        onClick={() => setOpen((current) => !current)}
+        onKeyDown={onTriggerKeyDown}
+        className={cn(
+          "no-drag inline-flex h-8 items-center gap-1.5 rounded-[9px] border px-2 transition-colors",
+          open || active
+            ? "border-amber/35 bg-amber/[0.09] text-text"
+            : "border-line/60 bg-white/[0.025] text-muted hover:border-line hover:bg-white/[0.05] hover:text-text",
+          disabled &&
+            "cursor-not-allowed opacity-40 hover:border-line/60 hover:bg-white/[0.025] hover:text-muted",
+        )}
+      >
+        <span className="flex shrink-0 items-center">{icon}</span>
+        {text ? (
+          <span className="hidden text-[0.6875rem] font-medium leading-none min-[1180px]:inline">
+            {text}
+          </span>
+        ) : null}
+        {value ? <span className="flex items-center leading-none">{value}</span> : null}
+        <ChevronDown
+          size={12}
+          strokeWidth={2}
+          aria-hidden
+          className={cn(
+            "shrink-0 text-faint transition-transform duration-150",
+            open && "rotate-180",
+          )}
+        />
+      </button>
+
+      {open ? (
+        <div
+          ref={panelRef}
+          id={panelId}
+          role="menu"
+          aria-label={label}
+          tabIndex={-1}
+          onKeyDown={onPanelKeyDown}
+          style={{ width }}
+          className={cn(
+            "panel-surface scroll-area absolute bottom-[calc(100%_+_8px)] z-50 max-h-[340px] overflow-y-auto rounded-xl p-1",
+            align === "end" ? "right-0" : "left-0",
+          )}
+        >
+          {children(close)}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+interface MenuItemProps {
+  children: ReactNode;
+  onSelect: () => void;
+  selected?: boolean;
+  role?: "menuitem" | "menuitemradio";
+  /** Leading glyph shown in the check column when the item is not selected. */
+  icon?: ReactNode;
+}
+
+export function MenuItem({
+  children,
+  onSelect,
+  selected = false,
+  role = "menuitemradio",
+  icon,
+}: MenuItemProps) {
+  return (
+    <button
+      type="button"
+      role={role}
+      aria-checked={role === "menuitemradio" ? selected : undefined}
+      data-selected={selected ? "true" : "false"}
+      onClick={onSelect}
+      className={cn(
+        "flex w-full items-center gap-2 rounded-lg px-2 py-[7px] text-left text-[0.75rem] leading-tight transition-colors",
+        selected
+          ? "bg-white/[0.06] text-text"
+          : "text-muted hover:bg-white/[0.045] hover:text-text",
+      )}
+    >
+      <span aria-hidden className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+        {selected ? <Check size={13} strokeWidth={2.25} className="text-amber" /> : icon}
+      </span>
+      <span className="flex min-w-0 flex-1 items-center gap-2">{children}</span>
+    </button>
+  );
+}
+
+export function MenuSeparator() {
+  return <div role="separator" className="mx-1 my-1 h-px bg-line/70" />;
+}
