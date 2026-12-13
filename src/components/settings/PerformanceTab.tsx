@@ -127,10 +127,11 @@ export default function PerformanceTab() {
           resolution.
         </p>
 
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[0.625rem] text-faint">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[0.625rem] text-faint">
           <span>
             {renderWidth === null ? "render at source width" : `render ${renderWidth} px wide`}
           </span>
+          <span aria-hidden="true">·</span>
           <span>
             {video ? `capture ${video.width} × ${video.height}` : "capture at source resolution"}
           </span>
