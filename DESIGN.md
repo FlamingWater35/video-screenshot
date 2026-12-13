@@ -67,15 +67,21 @@ Consequences that the UI must respect:
 
 ### Windows
 
-1. Create a child `HWND` of type `STATIC` under the Tauri window.
-2. Hand its handle to libmpv (`wid` property) with `vo=libmpv`.
-3. Keep it at the bottom of the z-order (`SetWindowPos(..., HWND_BOTTOM)`),
-   below the transparent WebView2 child.
-4. On `WindowEvent::Resized`/`ScaleFactorChanged`, resize the child to
-   `inner_size()` (physical pixels).
+1. Create a borderless top-level `STATIC` window (`WS_POPUP`, `WS_EX_TOOLWINDOW`,
+   `WS_EX_NOACTIVATE`, `SS_BLACKRECT`) and hand its handle to libmpv (`wid`)
+   with `vo=gpu` (D3D11).
+2. Keep it directly *behind* the transparent Tauri window
+   (`SetWindowPos(surface, app_hwnd, ...)`), sized to the app's client area
+   (`GetClientRect` + `ClientToScreen`, physical pixels).
+3. Re-sync on `WindowEvent::Resized` / `Moved` / `ScaleFactorChanged` /
+   `Focused(true)`, hide it while minimized, and destroy it on close.
 
-This is deliberately *not* a second top-level window: it composites with the
-webview, is clipped by the parent, and avoids `--wid` cross-client pitfalls.
+The surface cannot be a child of the WebView2 window: Tauri's transparent
+window uses DWM blur-behind, and DWM drops GDI/DXGI child content from that
+composition, so the video area would show the desktop. A top-level window
+directly behind the transparent app *is* composited by DWM, so the WebView
+overlay keeps its toasts, transport bar and drawer while the video renders as
+a normal window underneath. Verified on Windows 11 with an HEVC + ASS file.
 
 ### Linux
 

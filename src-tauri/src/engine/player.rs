@@ -167,7 +167,10 @@ impl MpvEngine {
     }
 
     pub fn attach_handle(&self, handle: i64) -> Result<(), AppError> {
+        // `wid` must be set before the VO is created; the window is only
+        // forced once the host surface is known.
         self.mpv.set_property("wid", handle)?;
+        self.mpv.set_property("force-window", "yes")?;
         Ok(())
     }
 
@@ -348,11 +351,17 @@ impl Drop for MpvEngine {
 
 fn base_options(config: &EngineConfig) -> Vec<(&'static str, &'static str)> {
     let hwdec = if config.hwdec { "auto-safe" } else { "no" };
+    // On Windows the video is embedded into the surface window via `wid`,
+    // which the libmpv render-API VO does not drive; the GPU VO owns that
+    // surface. On Linux the GTK/OpenGL render context drives the libmpv VO.
+    #[cfg(target_os = "windows")]
+    let video_output: &[(&str, &str)] = &[("vo", "gpu")];
+    #[cfg(not(target_os = "windows"))]
+    let video_output: &[(&str, &str)] = &[("vo", "libmpv")];
+
     let mut options = vec![
-        ("vo", "libmpv"),
         ("idle", "yes"),
         ("keep-open", "yes"),
-        ("force-window", "yes"),
         ("pause", "yes"),
         ("terminal", "no"),
         ("msg-level", "all=error"),
@@ -379,6 +388,7 @@ fn base_options(config: &EngineConfig) -> Vec<(&'static str, &'static str)> {
         ("audio-client-name", "video-screenshot"),
     ];
     options.push(("hwdec", hwdec));
+    options.extend(video_output.iter().copied());
     options
 }
 

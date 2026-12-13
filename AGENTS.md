@@ -76,7 +76,7 @@ src/                      React 19 + TypeScript frontend
   stores/                 Zustand: player (60 Hz), settings, toasts
 src-tauri/
   src/engine/             libmpv engine, event pump, capture pipeline
-  src/platform/           Windows child HWND surface, Linux GTK overlay
+  src/platform/           Windows behind-window surface, Linux GTK overlay
   src/commands.rs         Tauri commands (names match bridge.ts)
   src/ipc.rs              Serde mirrors of types.ts
   crates/capture-naming/  Pure filename/timestamp rules + tests
@@ -165,9 +165,10 @@ Manual smoke test for playback/capture changes:
 - **Dev-only WebView2 failure:** if the installed app works but `tauri dev`
   panics at webview creation, build outside the workspace with
   `npm run dev:windows` (`CARGO_TARGET_DIR` in `%LOCALAPPDATA%`).
-- **Windows:** the libmpv surface is a same-process child `HWND` behind a
-  transparent WebView2, resized from Rust window events. Do not replace this
-  with `--wid` on an external window or with JS polling.
+- **Windows:** the libmpv surface is a borderless top-level window pinned
+  directly *behind* the transparent WebView2 app window, resized from Rust
+  window events. It must not be a child of the WebView2 window (DWM
+  blur-behind drops child content) and must not be positioned by JS polling.
 - **Linux:** `GtkOverlay` + `GtkGLArea` + libmpv render context. This layer is
   compiled on Linux CI but has not been validated on a physical X11/Wayland
   session yet; keep changes conservative and note validation status in PRs.
