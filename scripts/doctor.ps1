@@ -70,10 +70,16 @@ if (Test-Path $dll) {
 }
 
 Section "Native app launch"
-$exe = Join-Path $root "src-tauri\target\debug\video-screenshot.exe"
+$launchHint = "npm run tauri:dev"
+$exe = Join-Path $env:LOCALAPPDATA "video-screenshot-target\debug\video-screenshot.exe"
+if (-not (Test-Path $exe)) {
+  $exe = Join-Path $root "src-tauri\target\debug\video-screenshot.exe"
+}
 if (-not (Test-Path $exe)) {
   Write-Host "No debug binary yet; run npm run tauri:dev or npm run rust:check first."
 } else {
+  Write-Host "Binary:  $exe"
+  $launchHint = if ($exe -like "*video-screenshot-target*") { "npm run dev:windows" } else { "npm run tauri:dev" }
   $log = Join-Path $env:TEMP "video-screenshot-doctor.txt"
   $process = Start-Process -FilePath $exe -PassThru -RedirectStandardError $log -RedirectStandardOutput "$log.out"
   $finished = $process.WaitForExit(10000)
@@ -87,6 +93,7 @@ if (-not (Test-Path $exe)) {
     $err | ForEach-Object { Write-Host "  $_" }
     if (($err -join " ") -match "0x8000FFFF|Catastrophic failure") {
       $problems += "WebView2 fails to create a webview (0x8000FFFF). Repair the runtime as administrator."
+      $problems += "If installed builds work but dev fails, run 'npm run dev:windows' (builds outside the workspace)."
     }
   }
   Remove-Item $log, "$log.out" -Force -ErrorAction SilentlyContinue
@@ -94,7 +101,7 @@ if (-not (Test-Path $exe)) {
 
 Section "Result"
 if ($problems.Count -eq 0) {
-  Write-Host "No known blockers found. Try: npm run tauri:dev" -ForegroundColor Green
+  Write-Host "No known blockers found. Try: $launchHint" -ForegroundColor Green
   exit 0
 }
 $problems | ForEach-Object { Write-Host "- $_" -ForegroundColor Yellow }

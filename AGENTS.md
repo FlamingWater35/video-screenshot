@@ -47,6 +47,7 @@ run inside an embedded `libmpv`; React only drives transport and settings.
 | --- | --- |
 | Dev server (browser demo) | `npm run dev` |
 | Desktop dev app | `npm run tauri:dev` |
+| Desktop dev app (external target dir) | `npm run dev:windows` |
 | Typecheck | `npm run typecheck` |
 | Unit tests (Vitest) | `npm test` |
 | Production frontend build | `npm run build` |
@@ -161,6 +162,9 @@ Manual smoke test for playback/capture changes:
 - **WebView2 failure (0x8000FFFF):** this is a machine-level runtime problem;
   `npm run doctor` reproduces and reports it, `scripts/repair-webview2.ps1`
   (elevated) reinstalls the runtime. Do not "fix" it by changing the app.
+- **Dev-only WebView2 failure:** if the installed app works but `tauri dev`
+  panics at webview creation, build outside the workspace with
+  `npm run dev:windows` (`CARGO_TARGET_DIR` in `%LOCALAPPDATA%`).
 - **Windows:** the libmpv surface is a same-process child `HWND` behind a
   transparent WebView2, resized from Rust window events. Do not replace this
   with `--wid` on an external window or with JS polling.

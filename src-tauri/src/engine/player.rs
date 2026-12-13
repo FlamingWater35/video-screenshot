@@ -20,14 +20,17 @@ use tauri::ipc::Channel;
 use crate::error::AppError;
 use crate::ipc::{EngineConfig, MediaInfo, PlayerEvent, TrackInfo, TrackKind, VideoParams};
 
+// libmpv2 cannot convert `MPV_FORMAT_NODE` property data (its `PropertyData`
+// mapping panics with `unimplemented!`). Observe scalar properties only and
+// read the track/video details on demand.
 const OBSERVED: &[(&str, Format)] = &[
     ("time-pos", Format::Double),
     ("duration", Format::Double),
     ("pause", Format::Flag),
     ("speed", Format::Double),
     ("seeking", Format::Flag),
-    ("track-list", Format::Node),
-    ("video-params", Format::Node),
+    ("track-list/count", Format::Int64),
+    ("width", Format::Int64),
     ("path", Format::String),
     ("media-title", Format::String),
 ];
@@ -236,6 +239,7 @@ impl MpvEngine {
             Some(id) => self.mpv.set_property("sid", id)?,
             None => self.mpv.set_property("sid", "no")?,
         }
+        self.emit(PlayerEvent::Tracks(read_tracks(self.mpv)));
         Ok(())
     }
 
@@ -244,6 +248,7 @@ impl MpvEngine {
             Some(id) => self.mpv.set_property("aid", id)?,
             None => self.mpv.set_property("aid", "no")?,
         }
+        self.emit(PlayerEvent::Tracks(read_tracks(self.mpv)));
         Ok(())
     }
 
@@ -411,8 +416,8 @@ fn dispatch(mpv: &Mpv, channel: &Arc<Mutex<Option<Channel<PlayerEvent>>>>, event
                 channel,
                 PlayerEvent::Seeking(prop_bool(mpv, "seeking").unwrap_or(false)),
             ),
-            "track-list" => emit(channel, PlayerEvent::Tracks(read_tracks(mpv))),
-            "video-params" => {
+            "track-list/count" => emit(channel, PlayerEvent::Tracks(read_tracks(mpv))),
+            "width" => {
                 if let Some(params) = read_video_params(mpv) {
                     emit(channel, PlayerEvent::VideoParams(Some(params)));
                 }

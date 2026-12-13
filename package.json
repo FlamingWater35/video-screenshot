@@ -15,6 +15,7 @@
     "format:check": "prettier --check .",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
+    "dev:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev-windows.ps1",
     "tauri:build": "tauri build",
     "build:windows": "tauri build --bundles nsis --config src-tauri/tauri.windows.conf.json",
     "portable": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-portable.ps1",

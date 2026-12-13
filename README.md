@@ -141,6 +141,22 @@ browser demo (`npm run dev`).
 The debug binary needs `libmpv-2.dll` beside it; `npm run libmpv:setup` stages it
 in `src-tauri/target/debug` and `src-tauri/target/release`.
 
+### Development build fails, but the installed app works
+
+This repository is sometimes opened from a synced or ACL-restricted folder
+(for example an agent workspace). WebView2 can fail to start the debug
+executable from that path even though the same code installed under
+`Program Files` runs normally. Build the dev binary somewhere else:
+
+```powershell
+npm run dev:windows
+```
+
+It sets `CARGO_TARGET_DIR` to `%LOCALAPPDATA%\video-screenshot-target`, copies
+the staged `libmpv-2.dll` next to the debug executable, and starts
+`tauri dev`. Alternatively, move the repository to a plain local folder such as
+`C:\dev\video-screenshot` and use `npm run tauri:dev` there.
+
 ## Licence
 
 MIT for this codebase. Note that prebuilt libmpv binaries are GPL or LGPL
