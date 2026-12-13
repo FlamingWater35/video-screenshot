@@ -6,6 +6,16 @@ React.
 
 ![Video Screenshot icon](src-tauri/icons/256x256.png)
 
+## Screens
+
+| First run | Demo transport |
+| --- | --- |
+| ![Empty state](docs/screenshots/empty-state.png) | ![Demo transport](docs/screenshots/demo.png) |
+
+| Settings · output | Settings · keybinds |
+| --- | --- |
+| ![Output settings](docs/screenshots/settings-output.png) | ![Keybind settings](docs/screenshots/settings-keybinds.png) |
+
 ## Why
 
 Most screenshot tools grab the viewport, round seeks to keyframes, or ignore
