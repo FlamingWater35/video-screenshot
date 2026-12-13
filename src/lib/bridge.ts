@@ -177,6 +177,22 @@ export async function seekRelative(delta: number): Promise<void> {
   await invoke("player_seek_relative", { delta });
 }
 
+/**
+ * Tells the native backend where the video viewport is, in CSS pixels relative
+ * to the window. Windows renders video into a window behind the webview, so it
+ * has to follow this rectangle rather than the whole window.
+ */
+export async function setVideoBounds(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): Promise<void> {
+  if (isDemo) return;
+  guardTauri();
+  await invoke("set_video_bounds", { x, y, width, height });
+}
+
 export async function stepFrame(direction: 1 | -1): Promise<void> {
   if (isDemo) {
     demoEngine.step(direction);

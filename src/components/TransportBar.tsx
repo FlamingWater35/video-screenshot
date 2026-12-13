@@ -11,7 +11,6 @@
  * listens to coarse state so playback does not re-render it 60 times a second.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
 import { Gauge } from "lucide-react";
 
 import PlaybackControls from "./PlaybackControls";
@@ -23,12 +22,8 @@ import { cn } from "@/components/ui/primitives";
 import { formatFps, formatTimecode, frameAt } from "@/lib/format";
 import { changeSpeed } from "@/lib/playerController";
 import { usePlayerStore } from "@/stores/playerStore";
-import { useSettingsStore } from "@/stores/settingsStore";
-import { useUiStore } from "@/stores/uiStore";
 
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4] as const;
-const IDLE_MS = 2500;
-
 function speedLabel(speed: number): string {
   return `${speed}×`;
 }
@@ -128,94 +123,13 @@ function SpeedMenu({ disabled }: { disabled: boolean }) {
 export default function TransportBar() {
   const status = usePlayerStore((state) => state.status);
   const paused = usePlayerStore((state) => state.paused);
-  const seeking = usePlayerStore((state) => state.seeking);
-  const drawerOpen = useSettingsStore((state) => state.drawerOpen);
-  const toastCount = useUiStore((state) => state.toasts.length);
 
   const ready = status === "ready";
   const playing = ready && !paused;
 
-  const [idle, setIdle] = useState(false);
-  const [hovered, setHovered] = useState(false);
-  const [focused, setFocused] = useState(false);
-  const idleTimer = useRef<number | null>(null);
-
-  const wake = useCallback(() => {
-    setIdle(false);
-    if (idleTimer.current !== null) window.clearTimeout(idleTimer.current);
-    idleTimer.current = window.setTimeout(() => {
-      idleTimer.current = null;
-      setIdle(true);
-    }, IDLE_MS);
-  }, []);
-
-  useEffect(() => {
-    const clearTimer = (): void => {
-      if (idleTimer.current !== null) {
-        window.clearTimeout(idleTimer.current);
-        idleTimer.current = null;
-      }
-    };
-
-    if (!playing) {
-      clearTimer();
-      setIdle(false);
-      return;
-    }
-
-    wake();
-    const onActivity = (): void => wake();
-
-    window.addEventListener("pointermove", onActivity, { passive: true });
-    window.addEventListener("pointerdown", onActivity, { passive: true });
-    window.addEventListener("wheel", onActivity, { passive: true });
-    window.addEventListener("focusin", onActivity);
-    window.addEventListener("keydown", onActivity);
-
-    return () => {
-      clearTimer();
-      window.removeEventListener("pointermove", onActivity);
-      window.removeEventListener("pointerdown", onActivity);
-      window.removeEventListener("wheel", onActivity);
-      window.removeEventListener("focusin", onActivity);
-      window.removeEventListener("keydown", onActivity);
-    };
-  }, [playing, wake]);
-
-  const hidden =
-    playing && idle && !seeking && !drawerOpen && toastCount === 0 && !hovered && !focused;
-
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-3 pb-3">
-      <div
-        data-hidden={hidden ? "true" : "false"}
-        className={cn(
-          "pointer-events-auto mx-auto w-full max-w-[1360px] transition-[transform,opacity] duration-300 ease-out will-change-transform",
-          hidden && "pointer-events-none translate-y-[calc(100%_+_16px)] opacity-0",
-        )}
-        onPointerEnter={() => setHovered(true)}
-        onPointerLeave={() => setHovered(false)}
-        // A mouse interaction ends keyboard-navigation pinning; focus alone
-        // (without :focus-visible) should not keep the dock up forever.
-        onPointerDownCapture={() => setFocused(false)}
-        onFocusCapture={(event) => {
-          const target = event.target;
-          if (!(target instanceof HTMLElement)) return;
-          // Clicking a control focuses it too; only a keyboard focus should pin
-          // the dock open, or a single click would disable auto-hide for good.
-          window.requestAnimationFrame(() => {
-            if (target.isConnected && target.matches(":focus-visible")) setFocused(true);
-          });
-        }}
-        onBlurCapture={(event) => {
-          if (
-            !(event.relatedTarget instanceof Node) ||
-            !event.currentTarget.contains(event.relatedTarget)
-          ) {
-            setFocused(false);
-          }
-        }}
-      >
+    <div className="relative z-30 shrink-0 bg-void px-3 pb-3 pt-2">
+      <div className="mx-auto w-full max-w-[1360px]">
         <div className="panel-surface relative rounded-2xl">
           <span
             aria-hidden

@@ -8,3 +8,13 @@ pub fn attach(_app: &tauri::AppHandle, _engine: &MpvEngine) -> Result<(), AppErr
         "native surface embedding is only implemented for Windows and Linux".to_string(),
     ))
 }
+
+pub fn set_bounds(
+    _app: &tauri::AppHandle,
+    _x: f64,
+    _y: f64,
+    _width: f64,
+    _height: f64,
+) -> Result<(), AppError> {
+    Ok(())
+}

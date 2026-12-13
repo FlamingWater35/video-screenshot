@@ -14,6 +14,7 @@
 
 use std::ffi::{c_void, OsString};
 use std::os::windows::ffi::OsStrExt;
+use std::sync::Mutex;
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use tauri::{AppHandle, Manager, WebviewWindow, WindowEvent};
@@ -22,6 +23,18 @@ use crate::engine::MpvEngine;
 use crate::error::AppError;
 
 type Hwnd = isize;
+
+#[derive(Clone, Copy)]
+struct Bounds {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+/// CSS-pixel rectangle of the webview's video viewport.
+static BOUNDS: Mutex<Option<Bounds>> = Mutex::new(None);
+static SURFACE: Mutex<Option<Hwnd>> = Mutex::new(None);
 
 const WS_POPUP: u32 = 0x8000_0000;
 const WS_VISIBLE: u32 = 0x1000_0000;
@@ -85,6 +98,9 @@ pub fn attach(app: &AppHandle, engine: &MpvEngine) -> Result<(), AppError> {
 
     let parent = parent_hwnd(&window)?;
     let surface = create_surface(parent)?;
+    if let Ok(mut slot) = SURFACE.lock() {
+        *slot = Some(surface);
+    }
 
     engine.attach_handle(surface as i64)?;
     sync_surface(&window, parent, surface);
@@ -104,13 +120,44 @@ pub fn attach(app: &AppHandle, engine: &MpvEngine) -> Result<(), AppError> {
             // Focusing the app raises it; put the video straight back behind.
             sync_surface(&app_window, parent, surface);
         }
-        WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => unsafe {
+        WindowEvent::Destroyed => unsafe {
             DestroyWindow(surface);
+            if let Ok(mut slot) = SURFACE.lock() {
+                *slot = None;
+            }
         },
         _ => {}
     });
 
     tracing::info!("libmpv surface attached to window {surface}");
+    Ok(())
+}
+
+/// Moves the video window to the viewport reported by the frontend.
+pub fn set_bounds(
+    app: &AppHandle,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), AppError> {
+    if let Ok(mut slot) = BOUNDS.lock() {
+        *slot = Some(Bounds {
+            x,
+            y,
+            width,
+            height,
+        });
+    }
+
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| AppError::Internal("main window is missing".to_string()))?;
+    let parent = parent_hwnd(&window)?;
+    let surface = SURFACE.lock().ok().and_then(|slot| *slot);
+    if let Some(surface) = surface {
+        sync_surface(&window, parent, surface);
+    }
     Ok(())
 }
 
@@ -184,8 +231,18 @@ fn sync_surface(window: &WebviewWindow, parent: Hwnd, surface: Hwnd) {
         }
         return;
     }
-    let width = (size.width as i32).max(1);
-    let height = (size.height as i32).max(1);
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let (offset_x, offset_y, width, height) = match BOUNDS.lock().ok().and_then(|slot| *slot) {
+        Some(bounds) => (
+            (bounds.x * scale).round() as i32,
+            (bounds.y * scale).round() as i32,
+            (bounds.width * scale).round() as i32,
+            (bounds.height * scale).round() as i32,
+        ),
+        None => (0, 0, size.width as i32, size.height as i32),
+    };
+    let width = width.max(1);
+    let height = height.max(1);
     let mut origin = Point { x: 0, y: 0 };
     unsafe {
         ShowWindow(surface, SW_SHOWNOACTIVATE);
@@ -193,8 +250,8 @@ fn sync_surface(window: &WebviewWindow, parent: Hwnd, surface: Hwnd) {
         SetWindowPos(
             surface,
             parent,
-            origin.x,
-            origin.y,
+            origin.x + offset_x,
+            origin.y + offset_y,
             width,
             height,
             SWP_NOACTIVATE,

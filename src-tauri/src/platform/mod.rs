@@ -10,10 +10,10 @@ pub mod windows;
 pub mod unsupported;
 
 #[cfg(target_os = "windows")]
-pub use windows::attach;
+pub use windows::{attach, set_bounds};
 
 #[cfg(target_os = "linux")]
-pub use linux::attach;
+pub use linux::{attach, set_bounds};
 
 #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-pub use unsupported::attach;
+pub use unsupported::{attach, set_bounds};

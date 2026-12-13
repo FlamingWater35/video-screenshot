@@ -104,14 +104,8 @@ export default function TopBar() {
   const metaParts = meta.filter((part): part is string => Boolean(part));
 
   return (
-    <header className="pointer-events-none absolute inset-x-0 top-0 z-30 h-14">
-      <div className="drag-region pointer-events-auto absolute inset-0" aria-hidden="true" />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/60 via-black/25 to-transparent"
-      />
-
-      <div className="relative flex h-full min-w-0 items-center gap-3 px-3">
+    <header className="drag-region relative z-30 flex h-14 shrink-0 min-w-0 items-center gap-3 border-b border-line/60 bg-void px-3">
+      <div className="flex h-full min-w-0 flex-1 items-center gap-3">
         <div className="flex min-w-0 items-center gap-3">
           <div className="flex shrink-0 items-center gap-2.5">
             <BrandMark />
@@ -176,7 +170,7 @@ export default function TopBar() {
           ) : null}
         </div>
 
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+        <div className="no-drag ml-auto flex shrink-0 items-center gap-1.5">
           {demoMode ? (
             <span
               title="Demo transport: libmpv is not attached, so playback and captures are simulated."

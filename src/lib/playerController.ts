@@ -4,6 +4,9 @@ import { playerActions, usePlayerStore } from "@/stores/playerStore";
 import { buildCaptureOptions, useSettingsStore } from "@/stores/settingsStore";
 import { useUiStore } from "@/stores/uiStore";
 
+let exactTimer: number | null = null;
+let pendingExact: number | null = null;
+
 export function describeError(error: unknown): PlayerError {
   if (typeof error === "string") return { code: "engine", message: error };
   if (error && typeof error === "object") {
@@ -82,11 +85,29 @@ export async function nudge(
   direction: "back" | "forward",
   distance: "short" | "long",
 ): Promise<void> {
+  if (!usePlayerStore.getState().media) return;
   const { playback } = useSettingsStore.getState();
+  const { timePos, duration } = usePlayerStore.getState();
   const amount = distance === "long" ? playback.seekLong : playback.seekShort;
   const delta = direction === "forward" ? amount : -amount;
+  const target = Math.min(Math.max(0, timePos + delta), duration || timePos + Math.abs(delta));
+
+  // Show the destination immediately, land on a keyframe at once, and refine
+  // to the exact frame once the key repeat stops. Rapid holds therefore never
+  // queue a pile of exact decodes.
+  playerActions.setTimePos(target);
+  pendingExact = target;
+  if (exactTimer !== null) window.clearTimeout(exactTimer);
+  exactTimer = window.setTimeout(() => {
+    exactTimer = null;
+    if (pendingExact === null) return;
+    const value = pendingExact;
+    pendingExact = null;
+    void bridge.seekExact(value).catch(reportError);
+  }, 140);
+
   try {
-    await bridge.seekRelative(delta);
+    await bridge.seekScrub(target);
   } catch (error) {
     reportError(error);
   }

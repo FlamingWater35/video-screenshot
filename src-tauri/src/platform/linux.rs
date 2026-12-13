@@ -188,3 +188,15 @@ fn is_nvidia_gpu() -> bool {
             .unwrap_or(false)
     })
 }
+
+/// Linux renders through the GTK overlay, which already tracks the widget
+/// allocation, so an explicit viewport rectangle is not needed there.
+pub fn set_bounds(
+    _app: &AppHandle,
+    _x: f64,
+    _y: f64,
+    _width: f64,
+    _height: f64,
+) -> Result<(), AppError> {
+    Ok(())
+}

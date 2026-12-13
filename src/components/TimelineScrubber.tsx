@@ -30,14 +30,11 @@ export default function TimelineScrubber() {
   const timePos = usePlayerStore((state) => state.timePos);
   const duration = usePlayerStore((state) => state.duration);
   const status = usePlayerStore((state) => state.status);
-  const seeking = usePlayerStore((state) => state.seeking);
   const fps = usePlayerStore((state) =>
     state.media ? state.media.fps : (state.video?.fps ?? null),
   );
 
   const ready = status === "ready" && duration > 0;
-  const busy = status === "loading" || seeking;
-
   const trackRef = useRef<HTMLDivElement | null>(null);
   const rafRef = useRef<number | null>(null);
   const pendingRef = useRef(0);
@@ -243,13 +240,6 @@ export default function TimelineScrubber() {
             )}
           />
         </span>
-      ) : null}
-
-      {busy ? (
-        <span
-          aria-hidden
-          className="animate-pulse-amber pointer-events-none absolute inset-x-0 top-[20px] h-px bg-amber/60"
-        />
       ) : null}
 
       {hover && ready ? (

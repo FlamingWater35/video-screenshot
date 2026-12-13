@@ -43,6 +43,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_runtime_info,
             commands::get_startup_file,
+            commands::set_video_bounds,
             commands::player_set_channel,
             commands::player_open_file,
             commands::player_toggle_pause,

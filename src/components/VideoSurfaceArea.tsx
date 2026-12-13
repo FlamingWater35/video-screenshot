@@ -5,7 +5,7 @@ import type { MouseEvent as ReactMouseEvent } from "react";
 import EmptyStage from "./EmptyStage";
 import DemoStill from "./DemoStill";
 import { cn } from "@/components/ui/primitives";
-import { isDemo } from "@/lib/bridge";
+import { isDemo, setVideoBounds } from "@/lib/bridge";
 import { toggleFullscreen, togglePlayback } from "@/lib/playerController";
 import { usePlayerStore } from "@/stores/playerStore";
 
@@ -36,6 +36,7 @@ export default function VideoSurfaceArea() {
   const [idle, setIdle] = useState(false);
   const [glyph, setGlyph] = useState<GlyphState | null>(null);
   const [glyphVisible, setGlyphVisible] = useState(false);
+  const stageRef = useRef<HTMLDivElement | null>(null);
 
   const timers = useRef<{
     fade: ReturnType<typeof setTimeout> | null;
@@ -76,6 +77,27 @@ export default function VideoSurfaceArea() {
     [],
   );
 
+  // The native video surface is a separate OS window behind the transparent
+  // webview, so it must track this element's rectangle instead of the window.
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+
+    const report = (): void => {
+      const rect = stage.getBoundingClientRect();
+      void setVideoBounds(rect.left, rect.top, rect.width, rect.height);
+    };
+
+    report();
+    const observer = new ResizeObserver(report);
+    observer.observe(stage);
+    window.addEventListener("resize", report);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", report);
+    };
+  }, []);
+
   const showGlyph = (x: number, y: number, wasPaused: boolean) => {
     if (timers.current.fade) clearTimeout(timers.current.fade);
     if (timers.current.clear) clearTimeout(timers.current.clear);
@@ -105,7 +127,14 @@ export default function VideoSurfaceArea() {
 
   return (
     <div
-      className={cn("absolute inset-0 z-10", hasMedia && (idle ? "cursor-none" : "cursor-default"))}
+      ref={stageRef}
+      className={cn(
+        "relative z-10 min-h-0 flex-1",
+        // Without a native surface (demo transport) the stage must paint its
+        // own background or the transparent window would show the desktop.
+        isDemo && "bg-void",
+        hasMedia && (idle ? "cursor-none" : "cursor-default"),
+      )}
       onClick={handleClick}
       onDoubleClick={handleDoubleClick}
     >

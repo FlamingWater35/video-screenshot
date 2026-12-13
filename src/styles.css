@@ -85,31 +85,6 @@
     background: transparent;
   }
 
-  .stage-backdrop {
-    position: absolute;
-    inset: 0;
-    z-index: 0;
-    background:
-      radial-gradient(120% 90% at 50% 0%, rgba(243, 163, 58, 0.09), transparent 60%),
-      radial-gradient(80% 70% at 50% 110%, rgba(21, 26, 33, 0.9), transparent 70%),
-      var(--color-void);
-    transition: opacity 520ms ease;
-  }
-
-  .app-shell[data-has-media="true"] .stage-backdrop {
-    opacity: 0;
-  }
-
-  .edge-shade {
-    position: absolute;
-    inset: 0;
-    z-index: 5;
-    pointer-events: none;
-    background:
-      linear-gradient(to bottom, rgba(4, 5, 7, 0.72), transparent 132px),
-      linear-gradient(to top, rgba(4, 5, 7, 0.82), transparent 190px);
-  }
-
   .panel-surface {
     background: color-mix(in oklab, var(--color-panel) 86%, transparent);
     border: 1px solid color-mix(in oklab, var(--color-line) 80%, transparent);

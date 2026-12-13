@@ -57,8 +57,10 @@ surface sits *behind* it, in the same OS window hierarchy.
 
 Consequences that the UI must respect:
 
-- the video is *not* a DOM element; clicks/keys are handled by transparent
-  layers above it (`VideoSurfaceArea`),
+- the video is *not* a DOM element; clicks/keys are handled by the
+  transparent `VideoSurfaceArea`, which sits between the top bar and the
+  transport dock in normal flow and reports its rectangle through
+  `set_video_bounds`,
 - overlays are ordinary DOM (backdrop blur, toasts, drawer), with no z-order
   fight,
 - resize is atomic because the OS composites one window, and Rust forwards

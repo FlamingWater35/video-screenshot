@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use tauri::ipc::Channel;
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::error::AppError;
 use crate::ipc::{CaptureOptions, CaptureResult, EngineConfig, PlayerEvent, RuntimeInfo};
@@ -21,6 +21,17 @@ pub fn get_runtime_info(state: State<'_, AppState>) -> RuntimeInfo {
 #[tauri::command]
 pub fn get_startup_file() -> Option<String> {
     crate::startup_file()
+}
+
+#[tauri::command]
+pub fn set_video_bounds(
+    app: AppHandle,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), AppError> {
+    crate::platform::set_bounds(&app, x, y, width, height)
 }
 
 #[tauri::command]

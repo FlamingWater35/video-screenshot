@@ -32,6 +32,10 @@ run inside an embedded `libmpv`; React only drives transport and settings.
 6. **Settings are saved automatically.** No "Apply" buttons. Persist through
    `useSettingsPersistence` + `settings-storage.ts`; the store is the source of
    truth at runtime.
+7. **Chrome never covers the video.** The top bar and transport dock are
+   laid out in normal flow around `VideoSurfaceArea`; only the settings drawer
+   may overlap the video. The native video window tracks that element's
+   rectangle through the `set_video_bounds` command.
 
 ## Requirements
 
@@ -147,8 +151,9 @@ npm run build:windows   # when touching packaging or native resources
 
 Manual smoke test for playback/capture changes:
 
-1. Open an MKV with ASS subtitles; confirm the UI floats over video and the
-   Settings drawer does not resize the video surface.
+1. Open an MKV with ASS subtitles; confirm the video fills the area between
+   the top bar and the transport dock (no chrome on top of it), and that the
+   Settings drawer overlays without resizing the video surface.
 2. Scrub (coarse), release (exact), step forward/backward across a GOP.
 3. Capture with `s` and `S`; verify the preview frame and the saved file match,
    including ASS styling/PGS bitmaps, and that collision suffixes appear.
