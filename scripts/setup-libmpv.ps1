@@ -116,10 +116,10 @@ Write-Host "Generated $libPath with $($names.Count) exports"
 
 foreach ($profile in @("debug", "release")) {
   $targetDir = Join-Path $root "src-tauri\target\$profile"
-  if (Test-Path $targetDir) {
-    Copy-Item $dllPath (Join-Path $targetDir "libmpv-2.dll") -Force
-    Write-Host "Copied libmpv-2.dll to src-tauri/target/$profile"
-  }
+  # Create the directory so a later `cargo build --release` finds the DLL too.
+  New-Item -ItemType Directory -Force $targetDir | Out-Null
+  Copy-Item $dllPath (Join-Path $targetDir "libmpv-2.dll") -Force
+  Write-Host "Copied libmpv-2.dll to src-tauri/target/$profile"
 }
 
 Write-Host "libmpv is ready for local development and packaging."

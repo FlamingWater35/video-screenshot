@@ -58,6 +58,8 @@ run inside an embedded `libmpv`; React only drives transport and settings.
 | Stage libmpv (Windows) | `npm run libmpv:setup` |
 | NSIS installer with libmpv | `npm run build:windows` |
 | Portable zip | `npm run portable -- -Version 1.0.0` |
+| Diagnose startup problems | `npm run doctor` |
+| Repair WebView2 (elevated) | `scripts\repair-webview2.ps1` |
 
 `npm run rust:test` runs the pure `capture-naming` crate. Building or testing
 the main crate on Windows links against `mpv.lib`, which is not vendored; use
@@ -156,6 +158,9 @@ Manual smoke test for playback/capture changes:
 
 ## Platform notes
 
+- **WebView2 failure (0x8000FFFF):** this is a machine-level runtime problem;
+  `npm run doctor` reproduces and reports it, `scripts/repair-webview2.ps1`
+  (elevated) reinstalls the runtime. Do not "fix" it by changing the app.
 - **Windows:** the libmpv surface is a same-process child `HWND` behind a
   transparent WebView2, resized from Rust window events. Do not replace this
   with `--wid` on an external window or with JS polling.

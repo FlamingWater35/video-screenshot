@@ -110,6 +110,37 @@ the engine falls back to the demo transport if the DLL is missing. The Linux
 GTK/Wayland surface layer is implemented but awaits validation on real X11 and
 Wayland sessions; see `DESIGN.md` §11 for the checklist and known gaps.
 
+## Troubleshooting
+
+### `tauri dev` exits with code 101 and `WebView2 error ... 0x8000FFFF`
+
+The full message looks like:
+
+```text
+Failed to setup app: runtime error: failed to create webview:
+WebView2 error: WindowsError(Error { code: HRESULT(0x8000FFFF), message: "Catastrophic failure" })
+```
+
+This happens before any app code runs: the Windows WebView2 runtime failed to
+start its browser process. Every Tauri app on that machine fails the same way,
+so it is an environment problem, not a project bug. The app still works in the
+browser demo (`npm run dev`).
+
+1. Run `npm run doctor` to check the runtime, libmpv staging and a test launch.
+2. In an **elevated** PowerShell (Run as administrator), run:
+
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\repair-webview2.ps1
+   ```
+
+3. If the error persists, install **Microsoft Edge** (it ships a WebView2
+   runtime), reboot, and retry.
+4. Locked-down corporate images can point the app at a fixed-version runtime
+   with the `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` environment variable.
+
+The debug binary needs `libmpv-2.dll` beside it; `npm run libmpv:setup` stages it
+in `src-tauri/target/debug` and `src-tauri/target/release`.
+
 ## Licence
 
 MIT for this codebase. Note that prebuilt libmpv binaries are GPL or LGPL
