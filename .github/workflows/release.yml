@@ -1,0 +1,159 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute next version
+        id: version
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $exact = git describe --tags --exact-match HEAD 2>$null
+          if ($LASTEXITCODE -eq 0 -and $exact) {
+            Write-Host "HEAD is already tagged ($exact); nothing to release."
+            "skip=true" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+
+          $tags = @(git tag --list "v*" --sort=-v:refname)
+          if ($tags.Count -eq 0) {
+            $version = "1.0.0"
+          } else {
+            $latest = $tags[0].TrimStart("v")
+            $parts = $latest.Split(".")
+            if ($parts.Count -ne 3) { throw "Unexpected tag format: $($tags[0])" }
+            $version = "$($parts[0]).$($parts[1]).$([int]$parts[2] + 1)"
+          }
+
+          Write-Host "Releasing v$version"
+          "skip=false" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Set up Node.js
+        if: steps.version.outputs.skip != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Rust
+        if: steps.version.outputs.skip != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.version.outputs.skip != 'true'
+        with:
+          workspaces: src-tauri
+
+      - name: Install dependencies
+        if: steps.version.outputs.skip != 'true'
+        run: npm ci
+
+      - name: Stage libmpv
+        if: steps.version.outputs.skip != 'true'
+        shell: pwsh
+        run: scripts/setup-libmpv.ps1
+
+      - name: Apply release version
+        if: steps.version.outputs.skip != 'true'
+        run: node scripts/set-version.mjs ${{ steps.version.outputs.version }}
+
+      - name: Build installer (NSIS)
+        if: steps.version.outputs.skip != 'true'
+        shell: pwsh
+        run: npx tauri build --bundles nsis --config src-tauri/tauri.windows.conf.json
+
+      - name: Package portable build
+        if: steps.version.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          scripts/package-portable.ps1 -Version "${{ steps.version.outputs.version }}"
+          $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1
+          if (-not $setup) { throw "NSIS installer was not produced" }
+          Copy-Item $setup.FullName "dist/artifacts/$($setup.Name)"
+
+      - name: Checksums
+        if: steps.version.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          Get-ChildItem dist/artifacts -File |
+            ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } |
+            Set-Content dist/artifacts/SHA256SUMS.txt -Encoding ASCII
+
+      - name: Assemble changelog
+        if: steps.version.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $previous = git describe --tags --abbrev=0 HEAD 2>$null
+          $range = if ($LASTEXITCODE -eq 0 -and $previous) { "$previous..HEAD" } else { "HEAD" }
+
+          $commits = git log $range --no-merges '--pretty=format:- %s (%h)'
+          if (-not $commits) { $commits = "- Initial release" }
+
+          $installer = Get-ChildItem dist/artifacts -Filter "*.exe" | Select-Object -First 1
+          $portable = Get-ChildItem dist/artifacts -Filter "*portable.zip" | Select-Object -First 1
+
+          $notes = @(
+            "## Changes"
+            ""
+            ($commits -join "`r`n")
+            ""
+            "## Download"
+            ""
+            "- Windows installer: ``$($installer.Name)``"
+            "- Portable (no install, unzip and run): ``$($portable.Name)``"
+            "- Verify downloads with ``SHA256SUMS.txt``"
+          ) -join "`r`n"
+
+          Set-Content release-notes.md $notes -Encoding UTF8
+          Get-Content release-notes.md
+
+      - name: Publish GitHub release
+        if: steps.version.outputs.skip != 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $assets = @(Get-ChildItem dist/artifacts -File | Select-Object -ExpandProperty FullName)
+          gh release create "v$version" `
+            --title "Video Screenshot v$version" `
+            --notes-file release-notes.md `
+            --target "$env:GITHUB_SHA" `
+            @assets
+
+      - name: Commit released version
+        if: steps.version.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
+          if (git diff --cached --quiet) {
+            Write-Host "Version files already current."
+            exit 0
+          }
+          git commit -m "chore(release): v${{ steps.version.outputs.version }}"
+          git push origin HEAD:main

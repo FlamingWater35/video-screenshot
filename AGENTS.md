@@ -55,10 +55,13 @@ run inside an embedded `libmpv`; React only drives transport and settings.
 | Rust unit tests (no libmpv needed) | `npm run rust:test` |
 | Regenerate icons | `python scripts/generate-icons.py` |
 | Restore workspace skills | `npm run skills:install` |
+| Stage libmpv (Windows) | `npm run libmpv:setup` |
+| NSIS installer with libmpv | `npm run build:windows` |
+| Portable zip | `npm run portable -- -Version 1.0.0` |
 
 `npm run rust:test` runs the pure `capture-naming` crate. Building or testing
 the main crate on Windows links against `mpv.lib`, which is not vendored; use
-`cargo check` unless you have the libmpv SDK.
+`cargo check` unless you have run `npm run libmpv:setup`.
 
 ## Repository layout
 
@@ -74,8 +77,10 @@ src-tauri/
   src/commands.rs         Tauri commands (names match bridge.ts)
   src/ipc.rs              Serde mirrors of types.ts
   crates/capture-naming/  Pure filename/timestamp rules + tests
-  resources/              libmpv DLL notes (binary not committed)
+  resources/              libmpv DLL/import lib (gitignored; see setup script)
+  nsis/                   NSIS installer hooks (DLL beside the exe)
 scripts/                  Icon generator
+docs/screenshots/         README screenshots
 .agents/skills/           Workspace skills (gitignored; restored by skills-lock.json)
 ```
 
@@ -109,6 +114,20 @@ scripts/                  Icon generator
 Do not add a dependency for something the platform or an existing crate
 already provides. If you must, state the reason in the commit message.
 
+### Bundling and releases
+
+- `libmpv-2.dll`, `mpv.lib`, `mpv.def` and `resources/.cache/` are gitignored.
+  Never commit them; `scripts/setup-libmpv.ps1` reproduces them.
+- The installer gets libmpv through `tauri.windows.conf.json`
+  (`bundle.resources`) plus the NSIS hook that copies it beside the exe.
+- Portable builds are a flat directory (exe + DLL + README + LICENSE) zipped by
+  `scripts/package-portable.ps1`.
+- `.github/workflows/release.yml` releases automatically on `main`: patch
+  version from the latest `v*` tag (first release `1.0.0`), assets, changelog
+  since the previous tag, then commits the released version back. Do not bump
+  versions by hand except for deliberate major/minor changes; use
+  `node scripts/set-version.mjs <version>`.
+
 ## Definition of done
 
 Run the narrowest set that covers your change, then the full set before a PR:
@@ -120,6 +139,7 @@ npm run build
 npm run rust:check
 npm run rust:test
 npx prettier --check .
+npm run build:windows   # when touching packaging or native resources
 ```
 
 Manual smoke test for playback/capture changes:

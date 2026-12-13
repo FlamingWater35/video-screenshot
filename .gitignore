@@ -23,5 +23,12 @@ Thumbs.db
 # Installed agent skills are restored from skills-lock.json
 .agents/skills/
 
+# Local libmpv binaries (downloaded by scripts/setup-libmpv.ps1)
+/src-tauri/resources/libmpv-2.dll
+/src-tauri/resources/mpv.lib
+/src-tauri/resources/mpv.def
+/src-tauri/resources/mpv.exp
+/src-tauri/resources/.cache/
+
 # Library crate lock files
 src-tauri/crates/*/Cargo.lock

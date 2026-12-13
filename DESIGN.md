@@ -243,13 +243,61 @@ Not verifiable in this environment, tracked explicitly:
 4. Pixel-level visual review on a real webview; component tests cover
    behaviour, not rendering.
 
-## 12. Packaging and licensing
+## 12. Packaging, releases and licensing
 
-- Windows bundles `libmpv-2.dll` beside the executable; prebuilt shinchiro
-  builds are GPL or LGPL — choose one deliberately and match the project
-  licence.
+### Windows: libmpv is bundled
+
+The distributed app carries its own libmpv, so users do not need mpv installed:
+
+- **Build time:** `scripts/setup-libmpv.ps1` downloads the official `mpv-dev`
+  build, stages `libmpv-2.dll`, derives `mpv.def` from the DLL's export table
+  and generates the MSVC import library (`mpv.lib`). `src-tauri/build.rs` adds
+  `resources/` to the linker search path. Binaries are gitignored.
+- **Installer:** `src-tauri/tauri.windows.conf.json` adds the DLL as a Tauri
+  resource (installed under `$INSTDIR\resources`). Windows resolves a linked
+  DLL from the executable's directory *before* app code runs, so the NSIS
+  `POSTINSTALL` hook copies it to `$INSTDIR\libmpv-2.dll`; `PREUNINSTALL`
+  removes it.
+- **Portable:** `scripts/package-portable.ps1` builds a flat directory
+  (`VideoScreenshot.exe`, `libmpv-2.dll`, `README.txt`, `LICENSE`) and zips it.
+  No installer, registry entries or admin rights.
+
+The dev build of libmpv is large (~118 MB DLL); release assets reflect that
+until we switch to a slimmer build.
+
+Local validation (Windows 11, 2026-12): the NSIS installer built to 35.3 MiB
+with the resource and hook directives in the generated script, and the portable
+zip (47.9 MB) contains exactly `VideoScreenshot.exe`, `libmpv-2.dll`, `LICENSE`
+and `README.txt`. The installer's silent run could not be exercised in the
+agent sandbox (it waits on an invisible elevation prompt); it needs one manual
+install/uninstall pass on a real desktop before the first public release.
+
+### Automatic releases
+
+`.github/workflows/release.yml` runs on every push to `main`:
+
+1. skips if `HEAD` is already tagged;
+2. computes the next patch version from the newest `v*` tag (no tags → `1.0.0`);
+3. stages libmpv, patches `package.json` / `tauri.conf.json` / `Cargo.toml`, and
+   builds the NSIS installer with the Windows bundle config;
+4. produces the portable zip and a `SHA256SUMS.txt`;
+5. generates a changelog from `git log <previous-tag>..HEAD` and publishes the
+   release with the installer, portable zip and checksums;
+6. commits the released version back to `main` (tag detection prevents a loop;
+   `GITHUB_TOKEN` pushes do not retrigger workflows).
+
+### Linux
+
 - Debian/Ubuntu declare `libmpv2` and `libwebkit2gtk-4.1-0`; Fedora uses
   `mpv-libs`.
 - AppImage must not bundle `libGL`/`libEGL`/`libwayland-client`; bundle only
   `libmpv`/`libass`/`libplacebo` built against an older baseline, or prefer
   Flatpak.
+- Linux packages are intentionally not part of the automatic release until the
+  GTK surface validation in §11 is complete.
+
+### Licensing
+
+The app is MIT. Bundled prebuilt shinchiro libmpv builds are GPL or LGPL
+depending on configuration — review those terms before redistributing binaries.
+`LICENSE` records this dependency note.
