@@ -1,0 +1,161 @@
+# AGENTS.md
+
+Working guide for humans and coding agents in this repository. Read it before
+changing code; `DESIGN.md` explains the architecture and the reasons behind it.
+
+## What this project is
+
+**Video Screenshot** is a Tauri v2 desktop app (Windows + Linux) for extracting
+single frames from video at the source resolution, optionally with
+burned-in ASS/SSA/PGS subtitles. Playback, subtitle rendering and capture all
+run inside an embedded `libmpv`; React only drives transport and settings.
+
+## Non-negotiable product rules
+
+1. **What you see is what you save.** A capture uses the exact paused frame and
+   the decoded frame at source resolution, not the viewport. Never downscale
+   with `vf`/`scale` filters: preview scaling is applied at render time
+   (`video-scale-*`), so `screenshot-to-file` always sees the native frame.
+2. **Atomic writes.** Capture to a temporary file in the destination directory,
+   verify it is complete, then rename. Never leave a partial PNG behind.
+3. **The IPC contract is shared.** `src/lib/types.ts`, `src-tauri/src/ipc.rs`,
+   `src/lib/bridge.ts` and `src-tauri/src/commands.rs` must agree on names
+   (`camelCase` on the wire) and shapes. Add a `PlayerEvent` variant in one
+   place and you are not done until all four are updated.
+4. **`s` and `S` are different shortcuts.** `s` captures without subtitles,
+   `S`/`Shift+s` captures with subtitles. Never fold case when matching, and
+   never fire global hotkeys while focus is in an input, textarea, select or
+   contenteditable element.
+5. **The demo transport stays honest.** `src/lib/demo-engine.ts` must emit the
+   same events, in the same order, as the native engine. It is how the UI is
+   reviewed and tested without a GPU or `libmpv-2.dll`.
+6. **Settings are saved automatically.** No "Apply" buttons. Persist through
+   `useSettingsPersistence` + `settings-storage.ts`; the store is the source of
+   truth at runtime.
+
+## Requirements
+
+- Rust 1.85+ (MSVC toolchain on Windows), Node.js 20+.
+- Windows: `libmpv-2.dll` next to the executable (see
+  `src-tauri/resources/README.md`). Without it the app starts in demo mode.
+- Linux: `libmpv-dev`, `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, plus the usual
+  Tauri Linux packages.
+
+## Commands
+
+| Goal | Command |
+| --- | --- |
+| Dev server (browser demo) | `npm run dev` |
+| Desktop dev app | `npm run tauri:dev` |
+| Typecheck | `npm run typecheck` |
+| Unit tests (Vitest) | `npm test` |
+| Production frontend build | `npm run build` |
+| Format | `npm run format` |
+| Rust typecheck | `npm run rust:check` |
+| Rust unit tests (no libmpv needed) | `npm run rust:test` |
+| Regenerate icons | `python scripts/generate-icons.py` |
+| Restore workspace skills | `npm run skills:install` |
+
+`npm run rust:test` runs the pure `capture-naming` crate. Building or testing
+the main crate on Windows links against `mpv.lib`, which is not vendored; use
+`cargo check` unless you have the libmpv SDK.
+
+## Repository layout
+
+```text
+src/                      React 19 + TypeScript frontend
+  components/             Shell, transport, settings, chrome
+  hooks/                  Bridge channel, hotkeys, drag & drop
+  lib/                    IPC types, bridge, demo engine, filename helpers
+  stores/                 Zustand: player (60 Hz), settings, toasts
+src-tauri/
+  src/engine/             libmpv engine, event pump, capture pipeline
+  src/platform/           Windows child HWND surface, Linux GTK overlay
+  src/commands.rs         Tauri commands (names match bridge.ts)
+  src/ipc.rs              Serde mirrors of types.ts
+  crates/capture-naming/  Pure filename/timestamp rules + tests
+  resources/              libmpv DLL notes (binary not committed)
+scripts/                  Icon generator
+.agents/skills/           Workspace skills (gitignored; restored by skills-lock.json)
+```
+
+## Working agreements
+
+### Frontend
+
+- Function components, hooks, strict TypeScript. No `any` without a comment.
+- Style with the Tailwind v4 theme tokens in `src/styles.css`
+  (`bg-panel`, `text-muted`, `border-line`, `text-amber`, …). No raw hex in
+  components and no new fonts without a design review.
+- Reuse `components/ui/primitives.tsx` for buttons, switches, sliders, fields.
+- Keep 60 Hz playback values out of broad subscriptions: leaf components that
+  need `timePos` subscribe to it individually.
+- Icons come from `lucide-react`; the icon set is intentionally small.
+
+### Rust
+
+- `AppError` is the only error type crossing IPC; it serializes to
+  `{ code, message }`. No `unwrap()`/`expect()` in command paths.
+- All `mpv_*` interaction lives in `engine/`. Commands stay thin.
+- The event thread only calls `mpv_wait_event` and pushes to the channel; never
+  block it on UI work.
+- Keep `cargo clippy` clean. Prefer explicit types when libmpv's generic API
+  needs a turbofish (`render::<()>`).
+- Capture invariants live in `engine/capture.rs`; keep filename rules in
+  `capture-naming` so they stay unit-testable.
+
+### Dependencies
+
+Do not add a dependency for something the platform or an existing crate
+already provides. If you must, state the reason in the commit message.
+
+## Definition of done
+
+Run the narrowest set that covers your change, then the full set before a PR:
+
+```powershell
+npm run typecheck
+npm test
+npm run build
+npm run rust:check
+npm run rust:test
+npx prettier --check .
+```
+
+Manual smoke test for playback/capture changes:
+
+1. Open an MKV with ASS subtitles; confirm the UI floats over video and the
+   Settings drawer does not resize the video surface.
+2. Scrub (coarse), release (exact), step forward/backward across a GOP.
+3. Capture with `s` and `S`; verify the preview frame and the saved file match,
+   including ASS styling/PGS bitmaps, and that collision suffixes appear.
+4. Switch preview scale; capture again and confirm the saved image is still
+   native resolution.
+5. Toggle subtitles/audio tracks, load an external subtitle, restart the app and
+   confirm settings persist.
+
+## Platform notes
+
+- **Windows:** the libmpv surface is a same-process child `HWND` behind a
+  transparent WebView2, resized from Rust window events. Do not replace this
+  with `--wid` on an external window or with JS polling.
+- **Linux:** `GtkOverlay` + `GtkGLArea` + libmpv render context. This layer is
+  compiled on Linux CI but has not been validated on a physical X11/Wayland
+  session yet; keep changes conservative and note validation status in PRs.
+- **Locale:** `LC_NUMERIC` must be `C` before `mpv_create()`. GTK resets the
+  locale, so `force_c_locale()` runs after GTK initialisation.
+- **NVIDIA + WebKitGTK:** the app sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` when a
+  PCI vendor `0x10de` is detected.
+
+## Git
+
+- Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`, `test:`, `ci:`).
+- One logical change per commit; keep the tree buildable at every commit.
+- Never commit `dist/`, `target/`, `.npm-cache/`, `libmpv-2.dll` or
+  `.agents/skills/`.
+
+## Workspace skills
+
+Installed with `npx skills add … --copy` and pinned in `skills-lock.json`:
+`tauri-v2`, `rust-best-practices`, `vercel-react-best-practices`,
+`frontend-design`, `tailwind-4-docs`. Restore them with `npm run skills:install`.

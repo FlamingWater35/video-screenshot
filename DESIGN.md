@@ -1,0 +1,255 @@
+# DESIGN
+
+Architecture, interaction and visual design for **Video Screenshot**, a
+frame-accurate screenshot tool built on Tauri v2, `libmpv` and React.
+
+## 1. Problem and product shape
+
+Screenshotting a video frame is easy until the source is real-world: 10-bit HDR
+MKVs, VFR screen recordings, ASS subtitles with karaoke and embedded fonts, PGS
+bitmaps from Blu-ray, long-GOP HEVC/AV1. Naive approaches fail in familiar ways:
+`<video>` cannot render ASS; `ffmpeg -ss` rounds to keyframes; screenshotting
+the viewport gives a downscaled, toolbar-shadowed image.
+
+The product is therefore a small, focused editing bay:
+
+- open a file (picker, drag & drop, CLI argument),
+- scrub fast, land exactly, step frame by frame,
+- press `s` (raw) or `S` (with subtitles),
+- get a native-resolution PNG/JPG in a template-defined path, with a toast and
+  "Show in folder".
+
+Everything else — settings, keybinds, HDR tone mapping, track selection — serves
+that loop.
+
+## 2. Engine choice
+
+Embedded **libmpv** via the `libmpv2` crate, in-process.
+
+| Alternative | Why not |
+| --- | --- |
+| HTML5 `<video>` | No ASS/PGS styling, no HDR tone mapping, limited codecs, imprecise seeking. |
+| Custom FFmpeg + libass renderer | Months of work: clock sync, hwdec interop, font extraction, PGS palettes, seek state machine. |
+| `mpv` subprocess over JSON IPC | Orphan-process lifecycle, slower IPC, `--wid` breaks on Wayland, no in-memory event ordering. |
+| Embedded libmpv | Full codec/container support, libass/PGS and baked-in fonts, `hr-seek`, frame stepping, HDR handling, one process. |
+
+The engine is created once and leaked for the process lifetime
+(`&'static Mpv`). This keeps the Linux render context borrow-legal without
+self-referential structs and costs one handle.
+
+## 3. Rendering: transparent WebView over a native GPU surface
+
+The window is transparent. The React UI occupies the whole window; the video
+surface sits *behind* it, in the same OS window hierarchy.
+
+```
+┌──────────────────────────────────────────────┐
+│ Transparent WebView (React)                  │
+│  top bar · toasts · capture flash            │
+│  ┌────────────────────────────────────────┐  │
+│  │ transparent video region               │  │
+│  └────────────────────────────────────────┘  │
+│  transport dock (auto-hiding)                │
+├──────────────────────────────────────────────┤
+│ libmpv GPU surface (same process/window)     │
+└──────────────────────────────────────────────┘
+```
+
+Consequences that the UI must respect:
+
+- the video is *not* a DOM element; clicks/keys are handled by transparent
+  layers above it (`VideoSurfaceArea`),
+- overlays are ordinary DOM (backdrop blur, toasts, drawer), with no z-order
+  fight,
+- resize is atomic because the OS composites one window, and Rust forwards
+  window resize events to the surface instead of polling
+  `getBoundingClientRect`.
+
+### Windows
+
+1. Create a child `HWND` of type `STATIC` under the Tauri window.
+2. Hand its handle to libmpv (`wid` property) with `vo=libmpv`.
+3. Keep it at the bottom of the z-order (`SetWindowPos(..., HWND_BOTTOM)`),
+   below the transparent WebView2 child.
+4. On `WindowEvent::Resized`/`ScaleFactorChanged`, resize the child to
+   `inner_size()` (physical pixels).
+
+This is deliberately *not* a second top-level window: it composites with the
+webview, is clipped by the parent, and avoids `--wid` cross-client pitfalls.
+
+### Linux
+
+Tauri v2 runs GTK3 + `webkit2gtk-4.1`. `platform/linux.rs` reparents the
+`WebKitWebView` into a `GtkOverlay` as the overlay child, with a `GtkGLArea`
+as the base child:
+
+1. make the WebView background transparent,
+2. create a libmpv render context (`MPV_RENDER_API_TYPE_OPENGL`) on the GL
+   area's context, with an `eglGetProcAddress`-backed loader,
+3. render into `fbo = 0` with `area.allocated_width/height × scale_factor`,
+4. re-queue draws from the update callback through `glib::MainContext`.
+
+GTK gives the same code path on X11 (GLX/EGL) and Wayland (EGL), so no XID
+hacks are needed. **Status:** implemented and compiled on Linux CI, not yet
+validated on a physical Wayland/X11 session in this repository. Treat Linux
+surface work as experimental until the checklist in §11 passes.
+
+## 4. Data flow and threading
+
+```
+React (Zustand) ⇄ invoke() ⇄ Tauri commands ⇄ Arc<MpvEngine> ⇄ libmpv
+       ⇅ Channel<PlayerEvent>                     ▲
+       └──────── mpv event thread ────────────────┘
+```
+
+- Commands are thin wrappers that validate arguments and write mpv
+  properties/commands.
+- One dedicated thread runs `mpv_wait_event(0.05)` and pushes
+  `PlayerEvent`s onto the Tauri channel. It never performs UI work.
+- Observed properties: `time-pos`, `duration`, `pause`, `speed`, `seeking`,
+  `track-list`, `video-params`, `path`, `media-title`. On change, the engine
+  re-reads scalars and emits a typed event (`tracks` is assembled from
+  `track-list/count` + per-index scalar properties).
+- High-frequency values (`timePos`) are consumed by leaf components only; the
+  settings drawer and top bar never re-render at 60 Hz.
+
+## 5. Transport semantics
+
+- **Coarse scrub** (`seek` during drag): `absolute+keyframes`, audio muted.
+  Keyframe seeks are sub-15 ms even on HDR 4K.
+- **Release / jumps**: `absolute+exact` with `hr-seek=yes`; mute restored to the
+  user's previous state.
+- **Frame step**: `frame-step` / `frame-back-step`. Backward stepping across a
+  long GOP re-decodes from the previous keyframe; `demuxer-max-back-bytes` is
+  set to 256 MiB to keep that in memory.
+- **Speed**: 0.25×–4× (validated to 0.1–8 in Rust).
+- **Subtitles**: internal track selection via `sid`, external files via
+  `sub-add`, visibility via `sub-visibility`.
+- VFR sources: never compute seeks from `index / fps`; use the PTS reported by
+  mpv (`time-pos`). `{frame}` is therefore documented as the *estimated* frame.
+
+## 6. Capture pipeline
+
+1. Pause if playing; capture the current `time-pos`.
+2. Resolve the destination:
+   `{video_name}`, `{timestamp}` (`HH-MM-SS.mmm`), `{frame}`,
+   `{subs_flag}` (`raw`/`subs`), `{ext}` → sanitize illegal Windows characters →
+   ensure extension → append `_1`, `_2`… on collision unless overwrite is on.
+3. Synchronize `screenshot-png-compression` / `screenshot-jpeg-quality`,
+   `screenshot-tag-colorspace`, `screenshot-high-bit-depth`.
+4. `screenshot-to-file <temp> video|subtitles`:
+   - `video` = decoded frame, native resolution, no OSD, no subtitles,
+   - `subtitles` = same frame with libass/PGS rendered at native resolution.
+5. Wait until the temp file exists and its size is stable, then rename to the
+   final path (same directory, so the rename is atomic).
+
+Preview scaling uses `video-scale-x/y` at render time, so the capture path never
+sees a scaled frame.
+
+## 7. Frontend architecture
+
+```
+App
+├─ usePlayerBridge (channel → stores, toasts)
+├─ useDragDrop (files → open / subtitle)
+├─ useSettingsPersistence (debounced save)
+├─ useHotkeys (keybind dispatcher, input guard)
+└─ AppShell
+   ├─ TopBar (file, metadata, settings/fullscreen)
+   ├─ VideoSurfaceArea (+ EmptyStage)
+   ├─ TransportBar
+   │  ├─ TimelineScrubber (rAF-throttled, pointer capture, hover time)
+   │  ├─ PlaybackControls (speed menu)
+   │  ├─ TrackControls (subs/audio)
+   │  └─ CaptureButtons (raw / with subs)
+   ├─ CaptureFlash
+   ├─ SettingsDrawer (Keybinds | Output | Performance)
+   └─ CaptureToastStack
+```
+
+Stores are split by update frequency: `playerStore` (hot), `settingsStore`
+(persisted), `uiStore` (toasts/flash). `lib/bridge.ts` is the only module that
+touches Tauri APIs; in a browser it routes to `demoEngine`, which mirrors the
+native event stream.
+
+## 8. Visual design
+
+The look is a dark editing bay lit by a single amber safelight, not a generic
+admin dashboard.
+
+- **Palette:** void `#07080a`, ink `#0b0d10`, panel `#101318`, raised
+  `#161a20`, line `#272c34`, text `#ece9e3`, muted `#969ba4`, faint `#626871`,
+  amber `#f3a33a`, amber-hi `#ffc46b`, danger `#ef7361`, ok `#7ec99b`.
+- **Type:** Space Grotesk Variable for UI, JetBrains Mono Variable for
+  timecodes, frame numbers, templates and filenames.
+- **Surfaces:** hairline borders, translucent panels with backdrop blur,
+  amber reserved for the primary action (capture) and focus.
+- **Motion:** a 120 ms capture flash, toast/drawer entry animations, and a
+  pulsing amber dot for "capturing"; all disabled under
+  `prefers-reduced-motion`.
+- **Empty state:** a centered editorial slate with a film-strip sprocket rule
+  and instructions instead of a blank window.
+- **Chrome:** auto-hiding transport dock (pinned while paused, hovering,
+  seeking, drawer open), custom scrubber with frame-accurate release, hover
+  timestamp, and keyboard hints rendered as keycaps.
+
+The app icon (generated by `scripts/generate-icons.py`) is the same language:
+dark tile, amber viewfinder corners around a frame with a lens.
+
+## 9. Settings and shortcuts
+
+- Persisted via `tauri-plugin-store` (`settings.json`) with a localStorage
+  fallback in the browser; a single versioned key
+  (`video-screenshot.settings.v1`).
+- Output: PNG/JPEG, compression/quality sliders, folder picker, template with
+  token chips and live preview, high-bit-depth and colorspace tagging.
+- Performance: preview scale (native/1080/720/540), hardware decoding, short
+  and long seek intervals (seconds), Linux-only safe graphics note.
+- Keybinds: canonical combos built from `event.key` (layout-aware), letters
+  keep their case (`s` ≠ `S`), named keys get `Shift+`, modifiers ordered
+  `Ctrl+Alt+Meta`. Duplicate detection, per-action reset and global reset.
+- Hotkeys are suspended while capturing a new binding, while focus is in an
+  editable element, and while the scrubber handles arrows itself.
+
+## 10. Edge cases
+
+- **HDR10/HLG:** tone mapping is delegated to libmpv (`tone-mapping=spline`,
+  `hdr-compute-peak=yes`, `target-colorspace-hint=no`); screenshots are tagged
+  with their colorspace so SDR viewers see the intended grade.
+- **VFR:** see §5; gaps between container FPS and estimated VF FPS mark the
+  stream as VFR in the metadata chip.
+- **Locale:** `LC_NUMERIC=C` is forced after GTK init, before `mpv_create()`.
+- **HiDPI:** surface sizes use physical pixels (`inner_size`, GL area ×
+  `scale_factor`).
+- **NVIDIA + WebKitGTK:** DMA-BUF renderer disabled when PCI vendor `0x10de`.
+- **Audio:** scrub mutes audio and restores the user's previous mute state.
+
+## 11. Validation status and open work
+
+Verified here: TypeScript strict typecheck, Vitest (demo engine + keybinds),
+production Vite build, `cargo check` on Windows, `capture-naming` unit tests,
+and the icon pipeline.
+
+Not verifiable in this environment, tracked explicitly:
+
+1. **Linux surface runtime** — needs a Wayland and an X11 session; checklist:
+   video appears above the backdrop, no blank NV12 frame, resize is smooth,
+   drawer blur still composites, NVIDIA fallback works.
+2. **Windows end-to-end with real libmpv** — needs `libmpv-2.dll`; checklist:
+   HW decode path, HDR tone mapping, ASS/PGS capture fidelity, frame stepping
+   across long GOPs.
+3. **Packaging** — NSIS install with `libmpv-2.dll`, `.deb`/AppImage dependency
+   and licensing review (GPL vs LGPL libmpv build).
+4. Pixel-level visual review on a real webview; component tests cover
+   behaviour, not rendering.
+
+## 12. Packaging and licensing
+
+- Windows bundles `libmpv-2.dll` beside the executable; prebuilt shinchiro
+  builds are GPL or LGPL — choose one deliberately and match the project
+  licence.
+- Debian/Ubuntu declare `libmpv2` and `libwebkit2gtk-4.1-0`; Fedora uses
+  `mpv-libs`.
+- AppImage must not bundle `libGL`/`libEGL`/`libwayland-client`; bundle only
+  `libmpv`/`libass`/`libplacebo` built against an older baseline, or prefer
+  Flatpak.
