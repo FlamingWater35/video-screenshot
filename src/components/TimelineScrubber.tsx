@@ -11,8 +11,8 @@
  * animation frame; the exact seek happens once, on release.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { PointerEvent as ReactPointerEvent } from "react";
 
 import { cn } from "@/components/ui/primitives";
 import { clamp, formatTimecode, frameAt } from "@/lib/format";
@@ -41,10 +41,8 @@ export default function TimelineScrubber() {
   const lastRef = useRef(0);
   const draggingRef = useRef(false);
   const readyRef = useRef(ready);
-  const applyKeyRef = useRef<
-    (event: KeyboardEvent | ReactKeyboardEvent<HTMLDivElement>) => boolean
-  >(() => false);
-  const handledRef = useRef(new WeakSet<Event>());
+  const throttleRef = useRef<number | null>(null);
+  const lastSentRef = useRef(0);
 
   const [preview, setPreview] = useState<number | null>(null);
   const [hover, setHover] = useState<HoverPoint | null>(null);
@@ -61,16 +59,42 @@ export default function TimelineScrubber() {
 
   const scheduleScrub = useCallback((seconds: number) => {
     pendingRef.current = seconds;
-    if (rafRef.current !== null) return;
-    rafRef.current = window.requestAnimationFrame(() => {
+    if (rafRef.current !== null || throttleRef.current !== null) return;
+
+    const flush = (): void => {
       rafRef.current = null;
+      // Never queue a second seek while mpv is still landing the previous one:
+      // the pointer may move faster than the decoder, and stale seeks would
+      // make the preview jump around.
+      if (usePlayerStore.getState().seeking) {
+        throttleRef.current = window.setTimeout(() => {
+          throttleRef.current = null;
+          rafRef.current = window.requestAnimationFrame(flush);
+        }, 30);
+        return;
+      }
+      lastSentRef.current = performance.now();
       void seekTo(pendingRef.current, false);
-    });
+    };
+
+    // Exact seeks make the preview track the pointer frame by frame, but each
+    // one decodes from the previous keyframe. Send at most ~22 per second so
+    // the decoder does not fall into a backlog while dragging.
+    const wait = Math.max(0, 45 - (performance.now() - lastSentRef.current));
+    if (wait === 0) {
+      rafRef.current = window.requestAnimationFrame(flush);
+    } else {
+      throttleRef.current = window.setTimeout(() => {
+        throttleRef.current = null;
+        rafRef.current = window.requestAnimationFrame(flush);
+      }, wait);
+    }
   }, []);
 
   useEffect(
     () => () => {
       if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
+      if (throttleRef.current !== null) window.clearTimeout(throttleRef.current);
     },
     [],
   );
@@ -84,7 +108,6 @@ export default function TimelineScrubber() {
     if (!readyRef.current || event.button !== 0) return;
     event.preventDefault();
     const point = secondsAt(event.clientX);
-    event.currentTarget.focus({ preventScroll: true });
     event.currentTarget.setPointerCapture(event.pointerId);
     draggingRef.current = true;
     lastRef.current = point.seconds;
@@ -113,6 +136,10 @@ export default function TimelineScrubber() {
       window.cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     }
+    if (throttleRef.current !== null) {
+      window.clearTimeout(throttleRef.current);
+      throttleRef.current = null;
+    }
     const target = clampToStore(cancelled ? lastRef.current : secondsAt(event.clientX).seconds);
     setPreview(null);
     void seekTo(target, true);
@@ -121,48 +148,6 @@ export default function TimelineScrubber() {
   const handlePointerLeave = (): void => {
     if (!draggingRef.current) setHover(null);
   };
-
-  const applyKey = useCallback(
-    (event: KeyboardEvent | ReactKeyboardEvent<HTMLDivElement>): boolean => {
-      if (!readyRef.current) return false;
-      if (event.ctrlKey || event.altKey || event.metaKey) return false;
-      const { key } = event;
-      if (key !== "ArrowLeft" && key !== "ArrowRight" && key !== "Home" && key !== "End") {
-        return false;
-      }
-
-      event.preventDefault();
-      const { timePos: current, duration: max } = usePlayerStore.getState();
-      const step = event.shiftKey ? 5 : 1;
-      let target: number;
-      if (key === "Home") target = 0;
-      else if (key === "End") target = max;
-      else target = current + (key === "ArrowRight" ? step : -step);
-      void seekTo(clamp(target, 0, max), true);
-      return true;
-    },
-    [],
-  );
-  applyKeyRef.current = applyKey;
-
-  /*
-   * The global hotkey dispatcher listens on `window` in the capture phase and
-   * would step a frame on the same arrow key. A listener registered here wins
-   * because this layout effect runs before App's passive effect mounts the
-   * dispatcher; `stopImmediatePropagation` then keeps the event from reaching
-   * it. Re-registering on every render would lose that ordering, so the effect
-   * is intentionally mount-only and reads everything through refs.
-   */
-  useLayoutEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.target !== trackRef.current) return;
-      if (!applyKeyRef.current(event)) return;
-      handledRef.current.add(event);
-      event.stopImmediatePropagation();
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, []);
 
   const max = duration > 0 ? duration : 0;
   const position = clamp(preview ?? timePos, 0, max);
@@ -174,7 +159,6 @@ export default function TimelineScrubber() {
     <div
       ref={trackRef}
       role="slider"
-      tabIndex={ready ? 0 : -1}
       aria-label="Seek timeline"
       aria-orientation="horizontal"
       aria-valuemin={0}
@@ -193,10 +177,6 @@ export default function TimelineScrubber() {
       onPointerUp={(event) => finishScrub(event, false)}
       onPointerCancel={(event) => finishScrub(event, true)}
       onPointerLeave={handlePointerLeave}
-      onKeyDown={(event) => {
-        if (handledRef.current.has(event.nativeEvent)) return;
-        if (applyKey(event)) event.stopPropagation();
-      }}
       className={cn(
         "group/scrub relative flex h-[26px] w-full touch-none select-none items-center rounded-full",
         ready ? "cursor-pointer" : "cursor-default",
@@ -216,7 +196,7 @@ export default function TimelineScrubber() {
       {ready ? (
         <div
           aria-hidden
-          className="pointer-events-none absolute inset-x-0 top-[4px] flex items-start justify-between opacity-0 transition-opacity duration-200 group-hover/scrub:opacity-100 group-focus-visible/scrub:opacity-100"
+          className="pointer-events-none absolute inset-x-0 top-[4px] flex items-start justify-between opacity-0 transition-opacity duration-200 group-hover/scrub:opacity-100"
         >
           {Array.from({ length: TICK_COUNT }, (_, index) => (
             <span

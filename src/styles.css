@@ -86,7 +86,7 @@
   }
 
   .panel-surface {
-    background: color-mix(in oklab, var(--color-panel) 86%, transparent);
+    background: color-mix(in oklab, var(--color-panel) 93%, transparent);
     border: 1px solid color-mix(in oklab, var(--color-line) 80%, transparent);
     backdrop-filter: blur(22px) saturate(140%);
     -webkit-backdrop-filter: blur(22px) saturate(140%);

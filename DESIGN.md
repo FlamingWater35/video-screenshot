@@ -123,8 +123,9 @@ React (Zustand) ⇄ invoke() ⇄ Tauri commands ⇄ Arc<MpvEngine> ⇄ libmpv
 
 ## 5. Transport semantics
 
-- **Coarse scrub** (`seek` during drag): `absolute+keyframes`, audio muted.
-  Keyframe seeks are sub-15 ms even on HDR 4K.
+- **Scrub** (`seek` during drag): `absolute+exact`, audio muted, throttled to
+  ~22 seeks/s from the pointer. Keyframe seeks were faster but skipped whole
+  GOPs, which read as dropped frames while dragging.
 - **Release / jumps**: `absolute+exact` with `hr-seek=yes`; mute restored to the
   user's previous state.
 - **Frame step**: `frame-step` / `frame-back-step`. Backward stepping across a

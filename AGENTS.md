@@ -154,7 +154,8 @@ Manual smoke test for playback/capture changes:
 1. Open an MKV with ASS subtitles; confirm the video fills the area between
    the top bar and the transport dock (no chrome on top of it), and that the
    Settings drawer overlays without resizing the video surface.
-2. Scrub (coarse), release (exact), step forward/backward across a GOP.
+2. Drag the seek bar (exact frames, no GOP jumps), release, then step
+   forward/backward across a GOP.
 3. Capture with `s` and `S`; verify the preview frame and the saved file match,
    including ASS styling/PGS bitmaps, and that collision suffixes appear.
 4. Switch preview scale; capture again and confirm the saved image is still

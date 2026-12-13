@@ -199,8 +199,11 @@ impl MpvEngine {
     pub fn seek_scrub(&self, target_seconds: f64) -> Result<(), AppError> {
         let target = target_seconds.max(0.0);
         self.mute_for_scrub();
+        // Exact during the drag: keyframe seeks made the preview jump across
+        // GOPs, which read as "skipping frames". The frontend throttles these
+        // to keep the decoder from queueing work.
         self.mpv
-            .command("seek", &[&format!("{target:.3}"), "absolute+keyframes"])?;
+            .command("seek", &[&format!("{target:.3}"), "absolute+exact"])?;
         Ok(())
     }
 
