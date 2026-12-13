@@ -1,0 +1,13 @@
+[package]
+name = "capture-naming"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "Pure filename templating and collision handling for captured video frames"
+license = "MIT"
+
+[lib]
+name = "capture_naming"
+path = "src/lib.rs"
+
+[dependencies]

@@ -1,0 +1,547 @@
+//! In-process libmpv player engine: property observation, event pump, transport.
+//!
+//! Threading model:
+//! * the `tauri::ipc::Channel` is pushed from a dedicated event thread that
+//!   only calls `mpv_wait_event` (never blocks the Tauri command thread);
+//! * commands are thin property/command writes that libmpv serializes itself;
+//! * the engine handle is leaked (`&'static Mpv`) so the Linux render client
+//!   can hold a `'static` borrow without self-referential structs. The handle
+//!   lives for the whole process by design.
+
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::thread::{self, JoinHandle};
+
+use libmpv2::events::Event;
+use libmpv2::{Format, Mpv};
+use tauri::ipc::Channel;
+
+use crate::error::AppError;
+use crate::ipc::{EngineConfig, MediaInfo, PlayerEvent, TrackInfo, TrackKind, VideoParams};
+
+const OBSERVED: &[(&str, Format)] = &[
+    ("time-pos", Format::Double),
+    ("duration", Format::Double),
+    ("pause", Format::Flag),
+    ("speed", Format::Double),
+    ("seeking", Format::Flag),
+    ("track-list", Format::Node),
+    ("video-params", Format::Node),
+    ("path", Format::String),
+    ("media-title", Format::String),
+];
+
+pub struct MpvEngine {
+    mpv: &'static Mpv,
+    channel: Arc<Mutex<Option<Channel<PlayerEvent>>>>,
+    stop: Arc<AtomicBool>,
+    worker: Mutex<Option<JoinHandle<()>>>,
+    config: RwLock<EngineConfig>,
+    scrub_muted: AtomicBool,
+    mute_before_scrub: AtomicBool,
+}
+
+impl MpvEngine {
+    pub fn new(config: &EngineConfig) -> Result<Self, AppError> {
+        let mpv = Mpv::with_initializer(|init| {
+            for (name, value) in base_options(config) {
+                init.set_option(name, value)?;
+            }
+            Ok(())
+        })
+        .map_err(|error| AppError::Engine(format!("mpv failed to initialize: {error}")))?;
+
+        // Leak once; the mpv handle is process-wide and the Linux render
+        // context needs a `'static` borrow.
+        let mpv: &'static Mpv = Box::leak(Box::new(mpv));
+
+        let engine = Self {
+            mpv,
+            channel: Arc::new(Mutex::new(None)),
+            stop: Arc::new(AtomicBool::new(false)),
+            worker: Mutex::new(None),
+            config: RwLock::new(config.clone()),
+            scrub_muted: AtomicBool::new(false),
+            mute_before_scrub: AtomicBool::new(false),
+        };
+
+        engine.install_observers()?;
+        engine.spawn_event_thread()?;
+        Ok(engine)
+    }
+
+    fn install_observers(&self) -> Result<(), AppError> {
+        for (index, (name, format)) in OBSERVED.iter().enumerate() {
+            self.mpv
+                .observe_property(name, *format, index as u64)
+                .map_err(|error| AppError::Engine(format!("cannot observe {name}: {error}")))?;
+        }
+        Ok(())
+    }
+
+    fn spawn_event_thread(&self) -> Result<(), AppError> {
+        let mpv = self.mpv;
+        let stop = Arc::clone(&self.stop);
+        let channel = Arc::clone(&self.channel);
+
+        let handle = thread::Builder::new()
+            .name("mpv-events".into())
+            .spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    match mpv.wait_event(0.05) {
+                        Some(Ok(event)) => dispatch(mpv, &channel, event),
+                        Some(Err(error)) => {
+                            tracing::debug!("mpv event error: {error}");
+                        }
+                        None => {}
+                    }
+                }
+            })
+            .map_err(|error| {
+                AppError::Internal(format!("cannot start mpv event thread: {error}"))
+            })?;
+
+        if let Ok(mut slot) = self.worker.lock() {
+            *slot = Some(handle);
+        }
+        Ok(())
+    }
+
+    pub fn set_channel(&self, channel: Channel<PlayerEvent>) {
+        if let Ok(mut slot) = self.channel.lock() {
+            *slot = Some(channel);
+        }
+    }
+
+    /// Pushes an event directly (used for `captureComplete` after a blocking
+    /// capture completes on the command thread).
+    pub fn emit(&self, event: PlayerEvent) {
+        if let Ok(slot) = self.channel.lock() {
+            if let Some(channel) = slot.as_ref() {
+                let _ = channel.send(event);
+            }
+        }
+    }
+
+    /// The leaked libmpv handle, for the Linux render context.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn mpv_static(&self) -> &'static Mpv {
+        self.mpv
+    }
+
+    pub fn shutdown(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Ok(mut slot) = self.worker.lock() {
+            if let Some(handle) = slot.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Observation helpers (used by the event thread).
+    // ------------------------------------------------------------------
+
+    pub fn property_f64(&self, name: &str) -> Option<f64> {
+        self.mpv.get_property::<f64>(name).ok()
+    }
+
+    pub fn property_i64(&self, name: &str) -> Option<i64> {
+        self.mpv.get_property::<i64>(name).ok()
+    }
+
+    pub fn property_bool(&self, name: &str) -> Option<bool> {
+        self.mpv.get_property::<bool>(name).ok()
+    }
+
+    pub fn property_string(&self, name: &str) -> Option<String> {
+        self.mpv.get_property::<String>(name).ok()
+    }
+
+    pub fn mpv_version(&self) -> Option<String> {
+        self.property_string("mpv-version")
+    }
+
+    pub fn attach_handle(&self, handle: i64) -> Result<(), AppError> {
+        self.mpv.set_property("wid", handle)?;
+        Ok(())
+    }
+
+    pub fn load_file(&self, path: &str) -> Result<(), AppError> {
+        if !Path::new(path).is_file() {
+            return Err(AppError::invalid(format!("file does not exist: {path}")));
+        }
+
+        // Open paused so the user starts on the first frame.
+        self.mpv.set_property("pause", true)?;
+        self.mpv.command("loadfile", &[path, "replace"])?;
+        Ok(())
+    }
+
+    pub fn toggle_pause(&self) -> Result<bool, AppError> {
+        let paused = self.property_bool("pause").unwrap_or(false);
+        self.set_pause(!paused)?;
+        Ok(!paused)
+    }
+
+    pub fn set_pause(&self, paused: bool) -> Result<(), AppError> {
+        self.mpv.set_property("pause", paused)?;
+        Ok(())
+    }
+
+    pub fn seek_scrub(&self, target_seconds: f64) -> Result<(), AppError> {
+        let target = target_seconds.max(0.0);
+        self.mute_for_scrub();
+        self.mpv
+            .command("seek", &[&format!("{target:.3}"), "absolute+keyframes"])?;
+        Ok(())
+    }
+
+    pub fn seek_exact(&self, target_seconds: f64) -> Result<(), AppError> {
+        let target = target_seconds.max(0.0);
+        self.mpv
+            .command("seek", &[&format!("{target:.3}"), "absolute+exact"])?;
+        self.restore_after_scrub();
+        Ok(())
+    }
+
+    pub fn seek_relative(&self, delta_seconds: f64) -> Result<(), AppError> {
+        self.mpv
+            .command("seek", &[&format!("{delta_seconds:.3}"), "relative+exact"])?;
+        self.restore_after_scrub();
+        Ok(())
+    }
+
+    pub fn step_frame(&self, forward: bool) -> Result<(), AppError> {
+        if forward {
+            self.mpv.command("frame-step", &[])?;
+        } else {
+            self.mpv.command("frame-back-step", &[])?;
+        }
+        self.restore_after_scrub();
+        Ok(())
+    }
+
+    pub fn set_speed(&self, speed: f64) -> Result<(), AppError> {
+        if !(0.1..=8.0).contains(&speed) {
+            return Err(AppError::invalid(format!("speed out of range: {speed}")));
+        }
+        self.mpv.set_property("speed", speed)?;
+        Ok(())
+    }
+
+    pub fn set_subtitle_track(&self, track: Option<i64>) -> Result<(), AppError> {
+        match track {
+            Some(id) => self.mpv.set_property("sid", id)?,
+            None => self.mpv.set_property("sid", "no")?,
+        }
+        Ok(())
+    }
+
+    pub fn set_audio_track(&self, track: Option<i64>) -> Result<(), AppError> {
+        match track {
+            Some(id) => self.mpv.set_property("aid", id)?,
+            None => self.mpv.set_property("aid", "no")?,
+        }
+        Ok(())
+    }
+
+    pub fn set_subtitle_visibility(&self, visible: bool) -> Result<(), AppError> {
+        self.mpv.set_property("sub-visibility", visible)?;
+        Ok(())
+    }
+
+    pub fn add_subtitle(&self, path: &str) -> Result<(), AppError> {
+        if !Path::new(path).is_file() {
+            return Err(AppError::invalid(format!(
+                "subtitle file does not exist: {path}"
+            )));
+        }
+        self.mpv.command("sub-add", &[path, "select"])?;
+        Ok(())
+    }
+
+    pub fn screenshot_to_file(&self, path: &str, with_subtitles: bool) -> Result<(), AppError> {
+        let mode = if with_subtitles { "subtitles" } else { "video" };
+        self.mpv.command("screenshot-to-file", &[path, mode])?;
+        Ok(())
+    }
+
+    pub fn set_number(&self, name: &str, value: i64) -> Result<(), AppError> {
+        self.mpv.set_property(name, value)?;
+        Ok(())
+    }
+
+    pub fn set_flag(&self, name: &str, value: bool) -> Result<(), AppError> {
+        self.mpv.set_property(name, value)?;
+        Ok(())
+    }
+
+    pub fn video_size(&self) -> Option<(u32, u32)> {
+        let width = self.property_i64("width")?;
+        let height = self.property_i64("height")?;
+        if width <= 0 || height <= 0 {
+            None
+        } else {
+            Some((width as u32, height as u32))
+        }
+    }
+
+    pub fn time_pos(&self) -> Option<f64> {
+        self.property_f64("time-pos")
+    }
+
+    /// Applies a new engine configuration (hardware decoding + preview scale).
+    pub fn apply_config(&self, config: &EngineConfig) -> Result<(), AppError> {
+        if let Ok(mut guard) = self.config.write() {
+            *guard = config.clone();
+        }
+        let hwdec = if config.hwdec { "auto-safe" } else { "no" };
+        self.mpv.set_property("hwdec", hwdec)?;
+        self.apply_preview_scale(config);
+        Ok(())
+    }
+
+    /// Preview scaling is applied at render time (`video-scale-*`), never via
+    /// `vf`, so `screenshot-to-file` still sees the native decoded frame.
+    pub fn apply_preview_scale(&self, config: &EngineConfig) {
+        let target = preview_target_width(&config.preview_scale);
+        let factor = match (target, self.video_size()) {
+            (Some(target), Some((width, _))) if width > 0 => {
+                (target as f64 / width as f64).min(1.0)
+            }
+            _ => 1.0,
+        };
+        let _ = self.mpv.set_property("video-scale-x", factor);
+        let _ = self.mpv.set_property("video-scale-y", factor);
+    }
+
+    fn mute_for_scrub(&self) {
+        if self.scrub_muted.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let was_muted = self.property_bool("mute").unwrap_or(false);
+        self.mute_before_scrub.store(was_muted, Ordering::Relaxed);
+        let _ = self.mpv.set_property("mute", true);
+    }
+
+    fn restore_after_scrub(&self) {
+        if !self.scrub_muted.swap(false, Ordering::Relaxed) {
+            return;
+        }
+        let was_muted = self.mute_before_scrub.load(Ordering::Relaxed);
+        let _ = self.mpv.set_property("mute", was_muted);
+    }
+}
+
+impl Drop for MpvEngine {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn base_options(config: &EngineConfig) -> Vec<(&'static str, &'static str)> {
+    let hwdec = if config.hwdec { "auto-safe" } else { "no" };
+    let mut options = vec![
+        ("vo", "libmpv"),
+        ("idle", "yes"),
+        ("keep-open", "yes"),
+        ("force-window", "yes"),
+        ("pause", "yes"),
+        ("terminal", "no"),
+        ("msg-level", "all=error"),
+        ("input-default-bindings", "no"),
+        ("input-vo-keyboard", "no"),
+        ("osc", "no"),
+        ("osd-level", "0"),
+        ("hr-seek", "yes"),
+        ("hr-seek-framedrop", "yes"),
+        ("demuxer-max-bytes", "268435456"),
+        ("demuxer-max-back-bytes", "268435456"),
+        ("demuxer-readahead-secs", "20"),
+        ("cache", "yes"),
+        ("cache-secs", "30"),
+        ("screenshot-sw", "yes"),
+        ("screenshot-format", "png"),
+        ("screenshot-tag-colorspace", "yes"),
+        ("screenshot-high-bit-depth", "no"),
+        ("tone-mapping", "spline"),
+        ("hdr-compute-peak", "yes"),
+        ("target-colorspace-hint", "no"),
+        ("keepaspect-window", "yes"),
+        ("background-color", "#000000"),
+        ("audio-client-name", "video-screenshot"),
+    ];
+    options.push(("hwdec", hwdec));
+    options
+}
+
+fn preview_target_width(preview_scale: &str) -> Option<u32> {
+    match preview_scale {
+        "1080" => Some(1920),
+        "720" => Some(1280),
+        "540" => Some(960),
+        _ => None,
+    }
+}
+
+fn dispatch(mpv: &Mpv, channel: &Arc<Mutex<Option<Channel<PlayerEvent>>>>, event: Event) {
+    match event {
+        Event::PropertyChange { name, .. } => match name {
+            "time-pos" => {
+                if let Some(value) = prop_f64(mpv, "time-pos") {
+                    emit(channel, PlayerEvent::TimePos(value));
+                }
+            }
+            "duration" => {
+                if let Some(value) = prop_f64(mpv, "duration") {
+                    emit(channel, PlayerEvent::Duration(value));
+                }
+            }
+            "pause" => emit(
+                channel,
+                PlayerEvent::Paused(prop_bool(mpv, "pause").unwrap_or(false)),
+            ),
+            "speed" => emit(
+                channel,
+                PlayerEvent::Speed(prop_f64(mpv, "speed").unwrap_or(1.0)),
+            ),
+            "seeking" => emit(
+                channel,
+                PlayerEvent::Seeking(prop_bool(mpv, "seeking").unwrap_or(false)),
+            ),
+            "track-list" => emit(channel, PlayerEvent::Tracks(read_tracks(mpv))),
+            "video-params" => {
+                if let Some(params) = read_video_params(mpv) {
+                    emit(channel, PlayerEvent::VideoParams(Some(params)));
+                }
+            }
+            "path" | "media-title" => {
+                if let Some(media) = read_media(mpv) {
+                    emit(channel, PlayerEvent::Media(media));
+                }
+            }
+            _ => {}
+        },
+        Event::FileLoaded => {
+            emit(channel, PlayerEvent::Tracks(read_tracks(mpv)));
+            if let Some(params) = read_video_params(mpv) {
+                emit(channel, PlayerEvent::VideoParams(Some(params)));
+            }
+            if let Some(media) = read_media(mpv) {
+                emit(channel, PlayerEvent::Media(media));
+            }
+        }
+        Event::EndFile(reason) => {
+            tracing::debug!("mpv end-file: {reason:?}");
+        }
+        Event::Shutdown => {
+            tracing::debug!("mpv shutdown event");
+        }
+        _ => {}
+    }
+}
+
+fn emit(channel: &Arc<Mutex<Option<Channel<PlayerEvent>>>>, event: PlayerEvent) {
+    if let Ok(slot) = channel.lock() {
+        if let Some(channel) = slot.as_ref() {
+            let _ = channel.send(event);
+        }
+    }
+}
+
+fn prop_f64(mpv: &Mpv, name: &str) -> Option<f64> {
+    mpv.get_property::<f64>(name).ok()
+}
+
+fn prop_bool(mpv: &Mpv, name: &str) -> Option<bool> {
+    mpv.get_property::<bool>(name).ok()
+}
+
+fn prop_i64(mpv: &Mpv, name: &str) -> Option<i64> {
+    mpv.get_property::<i64>(name).ok()
+}
+
+fn prop_string(mpv: &Mpv, name: &str) -> Option<String> {
+    mpv.get_property::<String>(name).ok()
+}
+
+pub(crate) fn read_tracks(mpv: &Mpv) -> Vec<TrackInfo> {
+    let count = prop_i64(mpv, "track-list/count").unwrap_or(0);
+    let mut tracks = Vec::with_capacity(count.max(0) as usize);
+
+    for index in 0..count {
+        let prefix = format!("track-list/{index}");
+        let kind = match prop_string(mpv, &format!("{prefix}/type")).as_deref() {
+            Some("video") => TrackKind::Video,
+            Some("audio") => TrackKind::Audio,
+            Some("sub") => TrackKind::Sub,
+            _ => continue,
+        };
+
+        tracks.push(TrackInfo {
+            id: prop_i64(mpv, &format!("{prefix}/id")).unwrap_or(0),
+            kind,
+            title: prop_string(mpv, &format!("{prefix}/title")).filter(|value| !value.is_empty()),
+            language: prop_string(mpv, &format!("{prefix}/lang")).filter(|value| !value.is_empty()),
+            codec: prop_string(mpv, &format!("{prefix}/codec")).filter(|value| !value.is_empty()),
+            selected: prop_bool(mpv, &format!("{prefix}/selected")).unwrap_or(false),
+            external: prop_bool(mpv, &format!("{prefix}/external")).unwrap_or(false),
+            default: prop_bool(mpv, &format!("{prefix}/default")).unwrap_or(false),
+            forced: prop_bool(mpv, &format!("{prefix}/forced")).unwrap_or(false),
+        });
+    }
+
+    tracks
+}
+
+pub(crate) fn read_video_params(mpv: &Mpv) -> Option<VideoParams> {
+    let width = prop_i64(mpv, "width")?;
+    let height = prop_i64(mpv, "height")?;
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+
+    let container_fps = prop_f64(mpv, "container-fps").filter(|fps| *fps > 0.0);
+    let estimated_fps = prop_f64(mpv, "estimated-vf-fps").filter(|fps| *fps > 0.0);
+    let fps = estimated_fps.or(container_fps);
+    let is_vfr = matches!((container_fps, estimated_fps), (Some(container), Some(estimated))
+        if (container - estimated).abs() > 0.01);
+
+    Some(VideoParams {
+        width: width as u32,
+        height: height as u32,
+        fps,
+        is_vfr,
+        pixel_aspect: prop_f64(mpv, "video-params/par").unwrap_or(1.0),
+    })
+}
+
+fn read_media(mpv: &Mpv) -> Option<MediaInfo> {
+    let path = prop_string(mpv, "path")?;
+    if path.is_empty() {
+        return None;
+    }
+
+    let filename = prop_string(mpv, "filename").or_else(|| {
+        Path::new(&path)
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+    })?;
+
+    let params = read_video_params(mpv);
+
+    Some(MediaInfo {
+        path,
+        filename,
+        title: prop_string(mpv, "media-title").unwrap_or_default(),
+        duration: prop_f64(mpv, "duration")
+            .filter(|duration| *duration > 0.0)
+            .unwrap_or(0.0),
+        width: params.map(|params| params.width).unwrap_or(0),
+        height: params.map(|params| params.height).unwrap_or(0),
+        fps: params.and_then(|params| params.fps),
+        is_vfr: params.map(|params| params.is_vfr).unwrap_or(false),
+    })
+}

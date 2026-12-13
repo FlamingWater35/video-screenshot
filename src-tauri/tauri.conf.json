@@ -1,0 +1,57 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Video Screenshot",
+  "version": "0.1.0",
+  "identifier": "dev.videoscreenshot.app",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Video Screenshot",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 980,
+        "minHeight": 640,
+        "center": true,
+        "resizable": true,
+        "transparent": true,
+        "decorations": true,
+        "theme": "Dark",
+        "dragDropEnabled": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src ipc: http://ipc.localhost http://localhost:1420 ws://localhost:1420",
+      "capabilities": ["default"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "deb", "appimage"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/256x256.png",
+      "icons/512x512.png",
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
+    "resources": [],
+    "category": "Video",
+    "shortDescription": "Frame-accurate video screenshots",
+    "longDescription": "Pause on any frame and capture it at native resolution, with optional burned-in ASS/SSA/PGS subtitles. Powered by libmpv, so HDR tone mapping, hardware decoding and VFR sources behave exactly as they do during playback.",
+    "linux": {
+      "deb": {
+        "depends": ["libmpv2", "libwebkit2gtk-4.1-0"]
+      }
+    }
+  }
+}

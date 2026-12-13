@@ -1,0 +1,121 @@
+//! Video Screenshot Tauri application.
+
+mod commands;
+mod engine;
+mod error;
+mod ipc;
+mod platform;
+mod state;
+
+use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
+
+use tauri::Manager;
+
+use crate::engine::MpvEngine;
+use crate::ipc::EngineConfig;
+use crate::state::AppState;
+
+static STARTUP_FILE: OnceLock<Option<String>> = OnceLock::new();
+
+pub fn startup_file() -> Option<String> {
+    STARTUP_FILE.get().cloned().flatten()
+}
+
+pub fn run() {
+    let startup = std::env::args().skip(1).find(|arg| !arg.starts_with('-'));
+    let _ = STARTUP_FILE.set(startup);
+
+    init_tracing();
+    force_c_locale();
+
+    #[cfg(target_os = "linux")]
+    let safe_graphics_recommended = platform::linux::prepare_environment();
+    #[cfg(not(target_os = "linux"))]
+    let safe_graphics_recommended = false;
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_store::Builder::default().build())
+        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .invoke_handler(tauri::generate_handler![
+            commands::get_runtime_info,
+            commands::get_startup_file,
+            commands::player_set_channel,
+            commands::player_open_file,
+            commands::player_toggle_pause,
+            commands::player_set_pause,
+            commands::player_seek_scrub,
+            commands::player_seek_exact,
+            commands::player_seek_relative,
+            commands::player_step_frame,
+            commands::player_set_speed,
+            commands::player_set_subtitle_track,
+            commands::player_set_audio_track,
+            commands::player_set_subtitle_visibility,
+            commands::player_add_subtitle,
+            commands::capture_frame,
+            commands::apply_engine_config,
+        ])
+        .setup(move |app| {
+            let config = EngineConfig::default();
+
+            let engine = match MpvEngine::new(&config) {
+                Ok(engine) => {
+                    let engine = Arc::new(engine);
+                    if let Err(error) = platform::attach(app.handle(), &engine) {
+                        tracing::warn!("native video surface unavailable: {error}");
+                    }
+                    Ok(engine)
+                }
+                Err(error) => {
+                    tracing::error!("player engine unavailable, running in demo mode: {error}");
+                    Err(error.to_string())
+                }
+            };
+
+            let default_output_dir = app
+                .path()
+                .picture_dir()
+                .map(|dir| dir.join("VideoScreenshot"))
+                .unwrap_or_else(|_| PathBuf::from("."));
+
+            app.manage(AppState::new(
+                engine,
+                default_output_dir,
+                safe_graphics_recommended,
+                config,
+            ));
+
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building the video screenshot application")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                if let Some(state) = app.try_state::<AppState>() {
+                    state.shutdown();
+                }
+            }
+        });
+}
+
+fn init_tracing() {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,tao=warn,wry=warn"));
+
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_target(false)
+        .try_init();
+}
+
+/// libmpv requires `LC_NUMERIC=C`. GTK sets the process locale, so this must
+/// run after GTK initialization (Linux) and before `mpv_create()`.
+fn force_c_locale() {
+    unsafe {
+        libc::setlocale(libc::LC_NUMERIC, c"C".as_ptr());
+    }
+}
