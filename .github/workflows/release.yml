@@ -84,7 +84,16 @@ jobs:
       - name: Build installer (NSIS)
         if: steps.version.outputs.skip != 'true'
         shell: pwsh
-        run: npx tauri build --bundles nsis --config src-tauri/tauri.windows.conf.json
+        run: |
+          $ErrorActionPreference = "Continue"
+          npx tauri build --bundles nsis --config src-tauri/tauri.bundle.conf.json *>&1 |
+            Tee-Object -FilePath installer-build.log
+          if ($LASTEXITCODE -ne 0) {
+            $tail = (Get-Content installer-build.log -Tail 30) -join " | "
+            $tail = $tail -replace "`r?`n", " "
+            Write-Host "::error title=NSIS build failed::$tail"
+            exit 1
+          }
 
       - name: Package portable build
         if: steps.version.outputs.skip != 'true'
