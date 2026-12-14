@@ -3,6 +3,26 @@
 All notable changes to Video Screenshot are listed here. Versions follow
 [Semantic Versioning](https://semver.org/); the first release is `1.0.0`.
 
+## 1.0.2 — 2026-12-14
+
+### Fixed
+
+- Clean checkouts pass `cargo check`: the bundled-DLL bundle config no longer
+  uses the auto-merged `tauri.windows.conf.json` name.
+- The release job's libmpv staging works on shared runners (authenticated API,
+  release-page fallback, pinned bsdtar, 7-Zip retry, baseline build preference)
+  and reports failures as a check annotation.
+
+### Changed
+
+- Releases are built from `v*` tag pushes or manual dispatch only; ordinary
+  pushes to `main` run CI without publishing.
+
+### Build
+
+- `build:windows` and the release workflow pass `tauri.bundle.conf.json`
+  explicitly.
+
 ## 1.0.0 — 2026-12-14
 
 Initial release.
