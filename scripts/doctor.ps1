@@ -22,44 +22,6 @@ Write-Host ("OS:      {0} {1}" -f $os.Caption, [Environment]::OSVersion.Version)
 Write-Host ("User:    {0}\{1}" -f $env:USERDOMAIN, $env:USERNAME)
 Write-Host ("Session: {0} ({1})" -f (Get-Process -Id $PID).SessionId, $env:SESSIONNAME)
 
-Section "WebView2 runtime"
-$client = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
-$runtimeKeys = @(
-  "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$client",
-  "HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$client",
-  "HKCU:\Software\Microsoft\EdgeUpdate\Clients\$client"
-)
-$version = $null
-foreach ($key in $runtimeKeys) {
-  $item = Get-ItemProperty $key -ErrorAction SilentlyContinue
-  if ($item -and $item.pv) {
-    $version = $item.pv
-    Write-Host ("Runtime: {0} ({1})" -f $item.pv, $item.location)
-  }
-}
-if (-not $version) {
-  $problems += "WebView2 runtime is not registered. Run scripts/repair-webview2.ps1 as administrator."
-  Write-Host "Runtime: NOT FOUND" -ForegroundColor Red
-}
-
-$runtimeRoot = Join-Path ${env:ProgramFiles(x86)} "Microsoft\EdgeWebView\Application"
-if (Test-Path $runtimeRoot) {
-  Get-ChildItem $runtimeRoot -Directory |
-    Where-Object { $_.Name -match "^\d+\." } |
-    ForEach-Object {
-      $exe = Join-Path $_.FullName "msedgewebview2.exe"
-      Write-Host ("  {0}: msedgewebview2.exe {1}" -f $_.Name, (Test-Path $exe))
-      if (-not (Test-Path $exe)) {
-        $problems += "WebView2 folder $($_.FullName) is incomplete."
-      }
-    }
-} elseif ($version) {
-  $problems += "WebView2 is registered but $runtimeRoot is missing."
-}
-
-$edge = Join-Path ${env:ProgramFiles(x86)} "Microsoft\Edge\Application\msedge.exe"
-Write-Host ("Edge:    {0}" -f $(if (Test-Path $edge) { $edge } else { "not installed" }))
-
 Section "libmpv"
 $dll = Join-Path $root "src-tauri\resources\libmpv-2.dll"
 if (Test-Path $dll) {
@@ -84,17 +46,13 @@ if (-not (Test-Path $exe)) {
   $process = Start-Process -FilePath $exe -PassThru -RedirectStandardError $log -RedirectStandardOutput "$log.out"
   $finished = $process.WaitForExit(10000)
   if (-not $finished) {
-    Write-Host "App stayed running (WebView2 created a webview)." -ForegroundColor Green
+    Write-Host "App stayed running." -ForegroundColor Green
     $process.Kill()
   } else {
     $process.WaitForExit()
     $err = Get-Content $log -ErrorAction SilentlyContinue | Select-Object -Last 2
     Write-Host "App exited with code $($process.ExitCode):" -ForegroundColor Yellow
     $err | ForEach-Object { Write-Host "  $_" }
-    if (($err -join " ") -match "0x8000FFFF|Catastrophic failure") {
-      $problems += "WebView2 fails to create a webview (0x8000FFFF). Repair the runtime as administrator."
-      $problems += "If installed builds work but dev fails, run 'npm run dev:windows' (builds outside the workspace)."
-    }
   }
   Remove-Item $log, "$log.out" -Force -ErrorAction SilentlyContinue
 }

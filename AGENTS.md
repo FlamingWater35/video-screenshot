@@ -64,7 +64,6 @@ run inside an embedded `libmpv`; React only drives transport and settings.
 | NSIS installer with libmpv | `npm run build:windows` |
 | Portable zip | `npm run portable -- -Version 1.0.0` |
 | Diagnose startup problems | `npm run doctor` |
-| Repair WebView2 (elevated) | `scripts\repair-webview2.ps1` |
 
 `npm run rust:test` runs the pure `capture-naming` crate. Building or testing
 the main crate on Windows links against `mpv.lib`, which is not vendored; use
@@ -165,11 +164,8 @@ Manual smoke test for playback/capture changes:
 
 ## Platform notes
 
-- **WebView2 failure (0x8000FFFF):** this is a machine-level runtime problem;
-  `npm run doctor` reproduces and reports it, `scripts/repair-webview2.ps1`
-  (elevated) reinstalls the runtime. Do not "fix" it by changing the app.
-- **Dev-only WebView2 failure:** if the installed app works but `tauri dev`
-  panics at webview creation, build outside the workspace with
+- **Restricted workspaces:** if the dev app window cannot be created from a
+  synced or ACL-restricted folder, build outside it with
   `npm run dev:windows` (`CARGO_TARGET_DIR` in `%LOCALAPPDATA%`).
 - **Windows:** the libmpv surface is a borderless top-level window pinned
   directly *behind* the transparent WebView2 app window, resized from Rust

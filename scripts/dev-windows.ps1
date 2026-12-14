@@ -1,9 +1,8 @@
 # Runs `tauri dev` with the Rust build output outside the project directory.
 #
-# Why: WebView2 refuses to create its environment (0x8000FFFF) when the debug
-# executable lives under some synced/ACL-restricted project folders. Installed
-# builds are unaffected because they run from Program Files. Building into
-# %LOCALAPPDATA% works around it without moving the repository.
+# Why: creating the native window fails when the debug executable lives under
+# some synced/ACL-restricted project folders; installed builds are unaffected.
+# Building into %LOCALAPPDATA% works around it without moving the repository.
 
 [CmdletBinding()]
 param()
