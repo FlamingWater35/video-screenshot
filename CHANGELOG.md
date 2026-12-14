@@ -1,0 +1,38 @@
+# Changelog
+
+All notable changes to Video Screenshot are listed here. Versions follow
+[Semantic Versioning](https://semver.org/); the first release is `1.0.0`.
+
+## 1.0.0 — 2026-12-14
+
+Initial release.
+
+### Added
+
+- In-process libmpv player: MKV/MP4/MOV/WebM/TS and H.264/HEVC/AV1/VP9/ProRes
+  playback with hardware decoding (`hwdec=auto-safe`).
+- Frame-accurate capture with `screenshot-to-file` in `video` and `subtitles`
+  modes; saved images always use the source resolution, never the preview.
+- ASS/SSA (including embedded fonts, positioning and karaoke) and PGS bitmap
+  subtitle compositing for subtitled captures.
+- Transport bar with exact, throttled drag seeking, frame stepping, keyframe
+  cache tuning and 0.25×–4× speed.
+- Output settings: PNG/JPEG, PNG compression, JPEG quality, high-bit-depth,
+  colorspace tagging, folder picker and filename templates with collision
+  suffixes.
+- Playback settings: hardware decoding, preview scale (render-time only, native
+  capture unaffected), configurable short/long seek intervals and a Linux
+  safe-graphics toggle.
+- Remappable keyboard shortcuts with conflict detection; `s` (raw) and `S`
+  (subtitled) are distinct bindings.
+- Track switching, external subtitles and automatic settings persistence.
+- Toast feedback with **Open folder**, capture flash and drag-and-drop input.
+- Windows NSIS installer and portable zip with a bundled libmpv runtime.
+- GitHub Actions release workflow: version from tags, installer + portable
+  assets, SHA-256 checksums, changelog from commits and a version commit-back.
+
+### Notes
+
+- Windows x64 is the primary supported target; the Linux GTK/WebKitGTK surface
+  layer is implemented but not yet validated on physical X11/Wayland sessions.
+- Without `libmpv-2.dll` the app falls back to a demo transport.

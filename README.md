@@ -1,163 +1,311 @@
-# Video Screenshot
+<p align="center">
+  <img src="docs/screenshots/app-icon.png" alt="Video Screenshot icon" width="128">
+  <h1 align="center">Video Screenshot</h1>
+  <p align="center">
+    Pause on any frame of any video and save it at the source&rsquo;s native resolution &mdash; with ASS/SSA styling and PGS bitmaps composited only when you ask for them.
+  </p>
+</p>
 
-Frame-accurate screenshots from any video, at native resolution, with optional
-burned-in ASS/SSA/PGS subtitles. Built with Tauri v2, embedded libmpv and
-React.
+<p align="center">
+  <a href="#-pre-built-releases-recommended">
+    <img src="https://img.shields.io/badge/Download-Latest%20Release-2ea44f?style=for-the-badge&logo=github" alt="Download Latest Release">
+  </a>
+</p>
 
-**Current version: 1.0.0** — the Windows x64 installer and a portable zip are
-published automatically on every push to `main`.
+<p align="center">
+  <img src="https://img.shields.io/badge/Tauri-2-24C8DB" alt="Tauri 2">
+  <img src="https://img.shields.io/badge/Rust-1.85%2B-orange" alt="Rust 1.85+">
+  <img src="https://img.shields.io/badge/React-19-61DAFB" alt="React 19">
+  <img src="https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20Linux%20x64-lightgrey" alt="Platform">
+  <img src="https://img.shields.io/badge/Engine-libmpv-8A2BE2" alt="libmpv engine">
+  <img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT License">
+</p>
 
-![Video Screenshot icon](src-tauri/icons/256x256.png)
+---
 
-## Screens
+<p align="center">
+  <img src="docs/screenshots/video.png" alt="Video Screenshot playing an HEVC file with ASS subtitles" width="900">
+  <br />
+  <em>A 3840&times;1608 HEVC file with an embedded ASS track: the transport sits above and below the picture, never on top of it.</em>
+</p>
 
-| First run | Demo transport |
+---
+
+## 📑 Table of Contents
+
+- [✨ About & Key Features](#-about--key-features)
+- [⚙️ Settings Reference](#️-settings-reference)
+- [🚀 Quick Setup](#-quick-setup)
+  - [📦 Pre-built Releases](#-pre-built-releases-recommended)
+  - [💻 Development Setup (From Source)](#-development-setup-from-source)
+  - [🔨 Building a Release](#-building-a-release)
+- [🎯 Usage](#-usage)
+- [⚡ Performance & Tuning](#-performance--tuning)
+- [🛠️ Troubleshooting](#️-troubleshooting)
+- [🙏 Credits](#-credits)
+- [🪪 License](#-license)
+
+---
+
+## ✨ About & Key Features
+
+Video Screenshot is a desktop frame grabber for people who care about the
+frame that gets saved. It drives **libmpv in-process** &mdash; the same engine that
+plays the file &mdash; rather than screenshotting a viewport or re-encoding with a
+second `ffmpeg -ss`.
+
+> **The saved image is the decoded frame.** Preview scaling is applied at render
+> time (`video-scale-*`), never with a `vf`/`scale` filter, so
+> `screenshot-to-file` always receives the untouched frame at native resolution.
+
+- **Frame-accurate capture**: `screenshot-to-file` with the `video` or
+  `subtitles` mode reads the exact paused frame. No keyframe rounding, no
+  resampling, no second decode.
+- **Subtitles as they look in the player**: full ASS/SSA layout, karaoke,
+  embedded MKV fonts, collision resolution and PGS bitmaps are composited by
+  libmpv&rsquo;s own renderer, at native resolution, only when you use
+  `S`/`Shift+S`.
+- **Codec breadth**: MKV, MP4, MOV, WebM, TS/M2TS, AVI and more, with H.264,
+  HEVC, AV1, VP9 and ProRes handled by FFmpeg through libmpv. Hardware decoding
+  follows `hwdec=auto-safe`.
+- **Chrome that stays out of the picture**: the top bar and transport dock are
+  separate rows around the video; on Windows the native video surface is a
+  borderless window pinned directly behind the transparent UI, so nothing
+  permanent covers the frame. Only the settings drawer may overlap it.
+- **Responsive seeking**: dragging the rail issues exact seeks, throttled so the
+  decoder never queues stale positions; frame stepping is a single
+  `frame-step`/`frame-back-step`.
+- **Source timestamps**: positions come from mpv&rsquo;s `time-pos` (the frame
+  PTS), not `frame_index / fps`, so VFR screen recordings and mixed-cadence
+  anime stay correct. `{frame}` is documented as the *estimated* frame.
+- **HDR-aware output**: HDR10/HLG sources are tone-mapped for SDR
+  (`tone-mapping=spline`), and PNG/JPEG output tags the colorspace when enabled.
+- **A usable workbench**: recent files, drag and drop, subtitle/audio track
+  pickers, external subtitle loading, variable speed, collapsible settings,
+  remappable shortcuts and toast feedback with a one-click **Show in folder**.
+- **Saved settings**: output, playback and keybinds persist automatically
+  through the Tauri store; there is no Apply button.
+- **Demo transport**: without `libmpv-2.dll` the app still opens with a
+  simulated player, so the UI can be reviewed in a browser (`npm run dev`).
+
+| Settings &middot; output | Settings &middot; keybinds |
 | --- | --- |
-| ![Empty state](docs/screenshots/empty-state.png) | ![Demo transport](docs/screenshots/demo.png) |
+| ![Output settings](docs/screenshots/settings-output.png) | ![Keybinds](docs/screenshots/settings-keybinds.png) |
 
-| Settings · output | Settings · keybinds |
-| --- | --- |
-| ![Output settings](docs/screenshots/settings-output.png) | ![Keybind settings](docs/screenshots/settings-keybinds.png) |
+---
 
-## Why
+## ⚙️ Settings Reference
 
-Most screenshot tools grab the viewport, round seeks to keyframes, or ignore
-subtitle styling. Video Screenshot drives libmpv in-process, so:
+Open the drawer with **Settings** or `c`. Changes are saved as you make them.
 
-- MKV/MP4/HEVC/AV1/VP9/H.264 all play and capture identically,
-- ASS positioning, karaoke, embedded fonts and PGS bitmaps are rendered
-  exactly like playback,
-- scrubbing is fast and frame stepping is exact,
-- HDR10/HLG sources are tone-mapped for SDR output,
-- the saved image is the decoded frame at source resolution — never the preview.
+<details>
+<summary><strong>📋 Click to expand the full settings table</strong></summary>
 
-## Quick start
+<br>
 
-Prerequisites: Rust 1.85+, Node.js 20+, and the MSVC C++ toolchain (Visual
-Studio Build Tools) on Windows. Linux needs `libmpv-dev`,
-`libwebkit2gtk-4.1-dev` and `libgtk-3-dev`.
+| Setting | Default | Description |
+| :--- | :--- | :--- |
+| **Format** | PNG | PNG is lossless and pixel-exact; JPEG trades a little quality for a much smaller file. |
+| **Compression / Quality** | 3 / 95 | PNG compression `0–9` (encode time vs. size); JPEG quality `1–100`. |
+| **High bit depth** | Off | Keep 10/12-bit samples in the PNG instead of converting to 8-bit. Viewers without HDR support may show it darker. |
+| **Tag colorspace** | On | Embed the sRGB/BT.709 profile so the file opens with the colours you saw. |
+| **Folder** | `Pictures/VideoScreenshot` | Where captures are written. Created if missing. |
+| **Filename template** | `{video_name}_{timestamp}_{subs_flag}.{ext}` | Tokens: `{video_name}`, `{timestamp}`, `{frame}`, `{subs_flag}` (`raw`/`subs`), `{ext}`. Collisions get `_1`, `_2`, … |
+| **Hardware decoding** | On | `hwdec=auto-safe`. Applies to playback and capture; the decoded frame is identical either way. |
+| **Preview scale** | Native | Caps the preview at 1080p/720p/540p **at render time only**. The saved image is always native resolution. |
+| **Short seek** | 5 s | Step used by `Shift+←` / `Shift+→`. |
+| **Long seek** | 30 s | Step used by `Ctrl+←` / `Ctrl+→`. |
+| **Safe graphics** | Off | Linux/NVIDIA workaround that disables the WebKitGTK DMA-BUF renderer; takes effect after a restart. |
+| **Keybinds** | See below | Any action can be remapped; conflicts are flagged before they are saved. `s` and `S` are distinct bindings and are never case-folded. |
 
-```bash
+</details>
+
+### Keyboard shortcuts
+
+| Key | Action |
+| :--- | :--- |
+| `Space` | Play / pause |
+| `←` / `→` (or `,` / `.`) | Step one frame back / forward |
+| `Shift+←` / `Shift+→` | Seek back / forward by the short interval |
+| `Ctrl+←` / `Ctrl+→` | Seek back / forward by the long interval |
+| `s` | Capture the paused frame, without subtitles |
+| `S` / `Shift+s` | Capture the paused frame, with subtitles burned in |
+| `v` | Toggle subtitle visibility |
+| `c` | Open / close settings |
+| `f` | Toggle fullscreen |
+| `o` | Open a video |
+| `Esc` | Close the drawer or cancel a shortcut capture |
+
+Shortcuts suspend while focus is in a text field, so the filename template and
+seek intervals can be typed normally.
+
+---
+
+## 🚀 Quick Setup
+
+### 📦 Pre-built Releases (Recommended)
+
+Every push to `main` publishes a release from CI. Grab the latest from the
+repository&rsquo;s Releases page:
+
+| File | What it is |
+| :--- | :--- |
+| `Video Screenshot_<version>_x64-setup.exe` | Per-user NSIS installer. `libmpv-2.dll` is installed beside the executable. No admin rights needed. |
+| `VideoScreenshot_<version>_x64_portable.zip` | A single folder: unzip, run `VideoScreenshot.exe`. No registry entries. |
+
+Each release also ships `SHA256SUMS.txt`. The installer is not code-signed, so
+SmartScreen may ask for **More info &rarr; Run anyway** on first launch.
+
+**Windows:** Windows 10 1809+ / Windows 11, x64, with the WebView2 runtime
+(preinstalled on current Windows 10/11). The libmpv DLL is included in both
+downloads &mdash; nothing else to install.
+
+**Linux:** the repository builds `.deb` and AppImage bundles. The `.deb`
+declares `libmpv2` and `libwebkit2gtk-4.1-0`; install them with your package
+manager if they are not already present. The GTK/WebKitGTK surface layer is
+still experimental; see [Status](#status).
+
+### 💻 Development Setup (From Source)
+
+*Requires Rust 1.85+, Node.js 20+, and the MSVC C++ toolchain on Windows.*
+
+From a checkout of this repository:
+
+```powershell
 npm install
-npm run libmpv:setup   # Windows: fetch libmpv-2.dll + generate mpv.lib
+npm run libmpv:setup   # Windows: fetch libmpv-2.dll and generate mpv.lib
 npm run tauri:dev
 ```
 
-Prefer the UI without native dependencies? `npm run dev` opens the browser
-demo transport with the same components.
+`libmpv:setup` downloads an official Windows libmpv build, generates the MSVC
+import library from the DLL&rsquo;s exports and stages both next to the debug and
+release executables. Those binaries are gitignored; rerun the script on a fresh
+checkout. On Linux install `libmpv-dev`, `libwebkit2gtk-4.1-dev`,
+`libgtk-3-dev` and the usual Tauri packages instead.
 
-`libmpv:setup` downloads the official Windows libmpv build, generates the
-MSVC import library, and copies the DLL next to debug/release binaries. Those
-files are gitignored; rerun the script on a fresh checkout.
+Prefer to review the UI without native dependencies? `npm run dev` serves the
+same components in a browser with the demo transport.
 
-## Usage
+> **Synced or ACL-restricted folders:** if the native window cannot be created
+> from the project directory, run `npm run dev:windows`. It builds into
+> `%LOCALAPPDATA%\video-screenshot-target` and stages libmpv there, which avoids
+> the restriction without moving the repository.
 
-| Action | Shortcut |
-| --- | --- |
-| Play / pause | `Space` |
-| Step frame | `←` / `→` (`,` / `.`) |
-| Seek short | `Shift + ←` / `Shift + →` |
-| Seek long | `Ctrl + ←` / `Ctrl + →` |
-| Capture frame | `s` |
-| Capture with subtitles | `S` / `Shift + s` |
-| Toggle subtitles | `v` |
-| Settings | `c` |
-| Fullscreen | `f` |
-| Open file | `o` |
-
-Output format, compression, folder and filename template (with
-`{video_name}`, `{timestamp}`, `{frame}`, `{subs_flag}`, `{ext}`) live in the
-Settings drawer.
-
-## Development
-
-```bash
-npm run typecheck     # TypeScript
-npm test              # Vitest
-npm run build         # production frontend
-npm run rust:check    # cargo check
-npm run rust:test     # capture-naming unit tests (no libmpv needed)
-npm run libmpv:setup  # stage libmpv for local builds
-npm run build:windows # NSIS installer with the bundled libmpv DLL
-npm run portable -- -Version 1.0.0  # one-directory portable zip
-```
-
-Architecture and design decisions: [DESIGN.md](DESIGN.md). Contributor and
-agent rules: [AGENTS.md](AGENTS.md).
-
-## Releases
-
-`.github/workflows/release.yml` publishes on every push to `main`:
-
-1. computes the next patch version from the latest `v*` tag (the first release
-   is `1.0.0`),
-2. stages libmpv, builds the NSIS installer and a portable zip, and adds
-   SHA-256 checksums,
-3. creates a GitHub release whose changelog lists the commits since the last
-   tag,
-4. commits the released version back to `main` so the repository version
-   tracks the latest release.
-
-**Installer** (`Video Screenshot_1.0.0_x64-setup.exe`) installs the app and
-copies `libmpv-2.dll` beside the executable. **Portable**
-(`VideoScreenshot_1.0.0_x64_portable.zip`) is a single directory: unzip, run
-`VideoScreenshot.exe`, no admin rights or registry entries.
-
-## Status
-
-Windows is the primary target: the release build links and bundles libmpv, and
-the engine falls back to the demo transport if the DLL is missing. The Linux
-GTK/Wayland surface layer is implemented but awaits validation on real X11 and
-Wayland sessions; see `DESIGN.md` §11 for the checklist and known gaps.
-
-## Troubleshooting
-
-### `tauri dev` exits with code 101 and `WebView2 error ... 0x8000FFFF`
-
-The full message looks like:
-
-```text
-Failed to setup app: runtime error: failed to create webview:
-WebView2 error: WindowsError(Error { code: HRESULT(0x8000FFFF), message: "Catastrophic failure" })
-```
-
-This happens before any app code runs: the Windows WebView2 runtime failed to
-start its browser process. Every Tauri app on that machine fails the same way,
-so it is an environment problem, not a project bug. The app still works in the
-browser demo (`npm run dev`).
-
-1. Run `npm run doctor` to check the runtime, libmpv staging and a test launch.
-2. In an **elevated** PowerShell (Run as administrator), run:
-
-   ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\repair-webview2.ps1
-   ```
-
-3. If the error persists, install **Microsoft Edge** (it ships a WebView2
-   runtime), reboot, and retry.
-4. Locked-down corporate images can point the app at a fixed-version runtime
-   with the `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` environment variable.
-
-The debug binary needs `libmpv-2.dll` beside it; `npm run libmpv:setup` stages it
-in `src-tauri/target/debug` and `src-tauri/target/release`.
-
-### Development build fails, but the installed app works
-
-This repository is sometimes opened from a synced or ACL-restricted folder
-(for example an agent workspace). WebView2 can fail to start the debug
-executable from that path even though the same code installed under
-`Program Files` runs normally. Build the dev binary somewhere else:
+### 🔨 Building a Release
 
 ```powershell
-npm run dev:windows
+npm run build:windows                          # NSIS installer (libmpv bundled)
+npm run portable -- -Version 1.0.0             # one-directory portable zip
 ```
 
-It sets `CARGO_TARGET_DIR` to `%LOCALAPPDATA%\video-screenshot-target`, copies
-the staged `libmpv-2.dll` next to the debug executable, and starts
-`tauri dev`. Alternatively, move the repository to a plain local folder such as
-`C:\dev\video-screenshot` and use `npm run tauri:dev` there.
+Output lands in `src-tauri/target/release/bundle/` and `dist/`. The GitHub
+Actions workflow (`.github/workflows/release.yml`) does the same on `main`:
+it computes the next patch version from the latest `v*` tag, builds the
+installer and portable zip, writes checksums, publishes the changelog since the
+previous tag, and commits the released version back to the repository.
 
-## Licence
+---
 
-MIT for this codebase. Note that prebuilt libmpv binaries are GPL or LGPL
-depending on the build; review bundling terms before distributing.
+## 🎯 Usage
+
+1. **Open a file** with `o`, the **Open** button, or by dropping it on the
+   window. The first frame is shown paused.
+2. **Find the frame**: drag the rail (exact, throttled seeks), use
+   `Shift`/`Ctrl` + arrows for jumps, or step frame by frame with arrows.
+3. **Capture** with `s` for the clean frame or `S` for the subtitled version.
+   A toast shows the filename, the mode badge and **Open folder**.
+4. **Switch tracks** from the subtitle and audio menus; load an external
+   subtitle with the file icon in the top bar.
+5. **Tune output** in Settings: format, compression, folder and template. The
+   preview under the template shows the exact name the next capture will get.
+
+![First run](docs/screenshots/empty-state.png)
+
+**Filename tokens**
+
+| Token | Example | Notes |
+| :--- | :--- | :--- |
+| `{video_name}` | `Blade_Runner_2049` | Sanitised file name without extension. |
+| `{timestamp}` | `00-14-22.418` | `HH-MM-SS.mmm` from the paused PTS. |
+| `{frame}` | `3721` | Estimated frame number; VFR files may drift. |
+| `{subs_flag}` | `raw` / `subs` | Whether subtitles were composited. |
+| `{ext}` | `png` / `jpg` | Matches the selected format. |
+
+Captures are written atomically: a temporary file in the destination folder is
+flushed, then renamed; a failed capture never leaves a partial image behind.
+Collisions append `_1`, `_2`, … unless overwrite is enabled in the template.
+
+---
+
+## ⚡ Performance & Tuning
+
+| Lever | Where | Effect |
+| :--- | :--- | :--- |
+| Hardware decoding | Settings &rarr; Performance | Uses D3D11VA/VAAPI through mpv. Off is slower but useful when a driver misbehaves. |
+| Preview scale | Settings &rarr; Performance | Caps only the render target. A 540p preview still captures 4K frames and makes scrubbing feel lighter on weak GPUs. |
+| Seek intervals | Settings &rarr; Performance | Short/long jump sizes. Larger jumps mean fewer exact decodes per key press. |
+| Demuxer cache | fixed | 256 MiB read-ahead and 256 MiB back-buffer keep long-GOP backward steps from re-reading the file. |
+| HDR tone mapping | fixed | `tone-mapping=spline` plus colourspace tagging keeps SDR PNGs from looking washed out. |
+
+- **Scrubbing** is exact but throttled: one seek is in flight at a time and the
+  latest pointer position wins. On a slow 4K HEVC file the preview follows the
+  decoder rather than skipping whole GOPs.
+- **Backward frame stepping** across a long GOP has to decode from the previous
+  keyframe; the generous back-buffer is what keeps that in memory.
+- **`{frame}` is an estimate** on VFR sources. Use `{timestamp}` when the exact
+  frame matters.
+
+---
+
+## 🛠️ Troubleshooting
+
+- **The app starts in Demo mode** &mdash; `libmpv-2.dll` is not next to the
+  executable. Run `npm run libmpv:setup` (or reinstall) and reopen. The top bar
+  shows a **Demo** badge whenever this happens.
+- **`npm run tauri:dev` cannot create the window from this folder** &mdash; use
+  `npm run dev:windows`; it builds outside the synced/ACL-restricted directory.
+  `C:\dev\video-screenshot` works as a plain local checkout too.
+- **`npm run doctor`** checks the libmpv staging, finds a debug binary and
+  launches it for a few seconds, then prints a clear verdict.
+- **Capture fails or the toast says permission denied** &mdash; pick a writable
+  folder in Settings &rarr; Output. The folder is created automatically if it
+  does not exist.
+- **Linux window is blank or crashes with NVIDIA** &mdash; enable **Safe
+  graphics** and restart. It sets `WEBKIT_DISABLE_DMABUF_RENDERER=1`, which
+  sidesteps a known WebKitGTK/DMA-BUF problem on proprietary drivers.
+- **Linux says `libmpv.so.2` is missing** &mdash; install `libmpv2`
+  (Debian/Ubuntu) or `mpv-libs` (Fedora). The AppImage needs the same runtime
+  library from the host.
+- **Settings feel wrong after experimenting** &mdash; **Reset all** restores the
+  defaults; keybind defaults are merged back through the same button.
+
+### Status
+
+Windows x64 is the primary target and the release build links and bundles
+libmpv. The Linux GTK3 + `GtkGLArea` render-context layer is implemented and
+compiled in CI, but has not been validated on a physical X11 or Wayland session
+yet; treat it as experimental and report what you see. Details and the
+remaining checklist are in [DESIGN.md](DESIGN.md).
+
+---
+
+## 🙏 Credits
+
+- **[mpv / libmpv](https://mpv.io/)** &mdash; playback, subtitle rendering, HDR
+  tone mapping and the screenshot pipeline. Prebuilt Windows binaries come from
+  [shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake).
+- **[FFmpeg](https://ffmpeg.org/)** &mdash; decoding and demuxing inside libmpv.
+- **[Tauri](https://tauri.app/)** &mdash; the desktop shell, IPC and bundling.
+- **[React](https://react.dev/)**, **[TypeScript](https://www.typescriptlang.org/)**
+  and **[Tailwind CSS](https://tailwindcss.com/)** &mdash; the interface.
+- **[Zustand](https://zustand.docs.pmnd.rs/)** &mdash; UI state.
+- **[Lucide](https://lucide.dev/)** &mdash; icons.
+- **Space Grotesk** and **JetBrains Mono** (via Fontsource) &mdash; typography.
+
+## 🪪 License
+
+MIT for this codebase; see [LICENSE](LICENSE).
+
+> Prebuilt libmpv binaries are GPL or LGPL depending on the build.
+> `libmpv:setup` uses the build published by shinchiro; check its licence and
+> FFmpeg configuration before redistributing binaries built with it.

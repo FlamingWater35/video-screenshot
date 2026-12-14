@@ -46,6 +46,9 @@
     ],
     "resources": [],
     "category": "Video",
+    "publisher": "Video Screenshot contributors",
+    "copyright": "Copyright © 2026 Video Screenshot contributors",
+    "license": "MIT",
     "shortDescription": "Frame-accurate video screenshots",
     "longDescription": "Pause on any frame and capture it at native resolution, with optional burned-in ASS/SSA/PGS subtitles. Powered by libmpv, so HDR tone mapping, hardware decoding and VFR sources behave exactly as they do during playback.",
     "linux": {

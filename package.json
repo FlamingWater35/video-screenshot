@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Frame-accurate video screenshot tool built with Tauri, libmpv and React.",
+  "license": "MIT",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
