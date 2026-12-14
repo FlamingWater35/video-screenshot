@@ -18,6 +18,7 @@ use gtk::prelude::*;
 use libmpv2::render::{OpenGLInitParams, RenderContext, RenderParam, RenderParamApiType};
 use libmpv2::Mpv;
 use tauri::{AppHandle, Manager};
+use webkit2gtk::WebViewExt;
 
 use crate::engine::MpvEngine;
 use crate::error::AppError;
@@ -39,6 +40,16 @@ pub fn prepare_environment() -> bool {
 }
 
 pub fn attach(app: &AppHandle, engine: &MpvEngine) -> Result<(), AppError> {
+    // Reparenting the WebKitGTK view into a GtkOverlay is still experimental:
+    // under software GL (WSLg, Xvfb, VMs) the view stopped painting entirely.
+    // Keep the UI usable by default and let the surface be opted into.
+    if std::env::var_os("VIDEO_SCREENSHOT_LINUX_OVERLAY").is_none() {
+        tracing::info!(
+            "Linux video surface disabled; set VIDEO_SCREENSHOT_LINUX_OVERLAY=1 to try it"
+        );
+        return Ok(());
+    }
+
     let window = app
         .get_webview_window("main")
         .ok_or_else(|| AppError::Internal("main window is missing".to_string()))?;
@@ -80,7 +91,8 @@ pub fn attach(app: &AppHandle, engine: &MpvEngine) -> Result<(), AppError> {
     AREA.with(|slot| *slot.borrow_mut() = Some(area.clone()));
 
     area.connect_realize(move |area| {
-        if let Err(error) = area.make_current() {
+        area.make_current();
+        if let Some(error) = area.error() {
             tracing::error!("cannot make the GL area current: {error}");
             return;
         }
@@ -100,7 +112,7 @@ pub fn attach(app: &AppHandle, engine: &MpvEngine) -> Result<(), AppError> {
                 let _ = context.render::<()>(0, width, height, true);
             }
         });
-        gtk::Inhibit(true)
+        gtk::glib::Propagation::Stop
     });
 
     Ok(())
