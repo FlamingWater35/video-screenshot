@@ -70,9 +70,9 @@ export default function EmptyStage() {
             </h1>
 
             <p className="mt-5 max-w-[48ch] text-[0.9375rem] leading-[1.7] text-muted">
-              libmpv hands over the decoded frame at the source&rsquo;s native resolution — no
-              resampling, no re-encode. ASS and PGS subtitles are composited only when you ask for
-              them.
+              Video Screenshot hands over the decoded frame at the source&rsquo;s native resolution
+              without resampling or re-encoding. ASS and PGS subtitles are composited only when you
+              ask for them.
             </p>
 
             <div className="mt-8 flex flex-wrap items-center gap-x-4 gap-y-3">
