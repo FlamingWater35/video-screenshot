@@ -172,9 +172,14 @@ jobs:
           workspaces: src-tauri
 
       - name: Install Linux dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get -o Acquire::ForceIPv4=true \
+            -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
+          sudo apt-get -y --no-install-recommends \
+            -o Dpkg::Options::=--force-confdef \
+            -o Dpkg::Options::=--force-confold \
             libwebkit2gtk-4.1-dev libgtk-3-dev libmpv-dev \
             libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2t64 \
             build-essential curl wget file
@@ -197,13 +202,27 @@ jobs:
           set -euo pipefail
           mkdir -p dist/artifacts
           deb=$(find src-tauri/target/release/bundle/deb -name '*.deb' -print -quit)
-          appimage=$(find src-tauri/target/release/bundle/appimage -name '*.AppImage' -print -quit)
+          # The appimage bundle directory also holds downloaded linuxdeploy
+          # tools under tools/; only the top level contains the real bundle.
+          appimage=$(find src-tauri/target/release/bundle/appimage -maxdepth 1 \
+            -name '*.AppImage' -print -quit)
           if [[ -z "$deb" || -z "$appimage" ]]; then
             echo "::error::Linux bundle missing (deb=$deb appimage=$appimage)"
             exit 1
           fi
           cp "$deb" "dist/artifacts/VideoScreenshot_${VERSION}_amd64.deb"
           cp "$appimage" "dist/artifacts/VideoScreenshot_${VERSION}_x64_linux.AppImage"
+          appimage_out="dist/artifacts/VideoScreenshot_${VERSION}_x64_linux.AppImage"
+          chmod +x "$appimage_out"
+          # Guard against packaging a linuxdeploy helper: the AppImage must
+          # contain the app binary at usr/bin/video-screenshot.
+          workdir=$(mktemp -d)
+          (cd "$workdir" && "$GITHUB_WORKSPACE/$appimage_out" --appimage-extract >/dev/null)
+          if [[ ! -x "$workdir/squashfs-root/usr/bin/video-screenshot" ]]; then
+            echo "::error::AppImage does not contain usr/bin/video-screenshot"
+            exit 1
+          fi
+          rm -rf "$workdir"
           bash scripts/package-portable-linux.sh \
             "$VERSION" src-tauri/target/release/video-screenshot dist/artifacts
           ls -lh dist/artifacts

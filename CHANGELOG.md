@@ -3,6 +3,17 @@
 All notable changes to Video Screenshot are listed here. Versions follow
 [Semantic Versioning](https://semver.org/); the first release is `1.0.0`.
 
+## 1.1.1 — 2026-12-14
+
+### Fixed
+
+- The Linux job picked the first `*.AppImage` under the bundle directory with
+  `find`, which matched the 19.8 MB `linuxdeploy` helper in `tools/` instead of
+  the application. It now selects the top-level bundle and extracts the
+  AppImage to assert that `usr/bin/video-screenshot` exists before uploading.
+- Linux dependency installation forces IPv4 and 30 s HTTP timeouts, avoiding a
+  ~24-minute `apt-get` stall on slow runners.
+
 ## 1.1.0 — 2026-12-14
 
 ### Added
