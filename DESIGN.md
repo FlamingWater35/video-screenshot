@@ -269,8 +269,11 @@ The distributed app carries its own libmpv, so users do not need mpv installed:
   build, stages `libmpv-2.dll`, derives `mpv.def` from the DLL's export table
   and generates the MSVC import library (`mpv.lib`). `src-tauri/build.rs` adds
   `resources/` to the linker search path. Binaries are gitignored.
-- **Installer:** `src-tauri/tauri.windows.conf.json` adds the DLL as a Tauri
-  resource (installed under `$INSTDIR\resources`). Windows resolves a linked
+- **Installer:** `src-tauri/tauri.bundle.conf.json` adds the DLL as a Tauri
+  resource (installed under `$INSTDIR\resources`). The file is passed with
+  `--config` rather than named `tauri.windows.conf.json`, which Tauri would
+  merge into every Windows build and make `cargo check` require the
+  gitignored DLL. Windows resolves a linked
   DLL from the executable's directory *before* app code runs, so the NSIS
   `POSTINSTALL` hook copies it to `$INSTDIR\libmpv-2.dll`; `PREUNINSTALL`
   removes it.
@@ -290,17 +293,19 @@ install/uninstall pass on a real desktop before the first public release.
 
 ### Automatic releases
 
-`.github/workflows/release.yml` runs on every push to `main`:
+`.github/workflows/release.yml` runs on `v*` tag pushes and manual dispatch:
 
-1. skips if `HEAD` is already tagged;
-2. computes the next patch version from the newest `v*` tag (no tags → `1.0.0`);
-3. stages libmpv, patches `package.json` / `tauri.conf.json` / `Cargo.toml`, and
+1. a tag push releases exactly that version; a manual dispatch skips an
+   already-tagged `HEAD` and otherwise computes the next patch from the newest
+   `v*` tag (no tags → `1.0.0`);
+2. stages libmpv, patches `package.json` / `tauri.conf.json` / `Cargo.toml`, and
    builds the NSIS installer with the Windows bundle config;
-4. produces the portable zip and a `SHA256SUMS.txt`;
-5. generates a changelog from `git log <previous-tag>..HEAD` and publishes the
+3. produces the portable zip and a `SHA256SUMS.txt`;
+4. generates a changelog from `git log <previous-tag>..HEAD` and publishes the
    release with the installer, portable zip and checksums;
-6. commits the released version back to `main` (tag detection prevents a loop;
-   `GITHUB_TOKEN` pushes do not retrigger workflows).
+5. manual runs commit the released version back to `main`; tagged runs leave
+   the repository alone because the tag already records the version, and
+   `GITHUB_TOKEN` pushes do not retrigger workflows anyway.
 
 ### Linux
 

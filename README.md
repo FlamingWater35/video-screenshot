@@ -146,12 +146,13 @@ seek intervals can be typed normally.
 
 ### 📦 Pre-built Releases (Recommended)
 
-Every push to `main` publishes a release from CI. Grab the latest from the
+CI builds a release when a `v*` tag is pushed; maintainers can also run the
+Release workflow manually to cut the next patch. Grab the latest from the
 repository&rsquo;s Releases page:
 
 | File | What it is |
 | :--- | :--- |
-| `Video Screenshot_<version>_x64-setup.exe` | Per-user NSIS installer. `libmpv-2.dll` is installed beside the executable. No admin rights needed. |
+| `Video.Screenshot_<version>_x64-setup.exe` | Per-user NSIS installer (GitHub turns the space into a dot in the asset name). `libmpv-2.dll` is installed beside the executable. No admin rights needed. |
 | `VideoScreenshot_<version>_x64_portable.zip` | A single folder: unzip, run `VideoScreenshot.exe`. No registry entries. |
 
 Each release also ships `SHA256SUMS.txt`. The installer is not code-signed, so

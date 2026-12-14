@@ -124,15 +124,18 @@ already provides. If you must, state the reason in the commit message.
 
 - `libmpv-2.dll`, `mpv.lib`, `mpv.def` and `resources/.cache/` are gitignored.
   Never commit them; `scripts/setup-libmpv.ps1` reproduces them.
-- The installer gets libmpv through `tauri.windows.conf.json`
-  (`bundle.resources`) plus the NSIS hook that copies it beside the exe.
+- The installer gets libmpv through `tauri.bundle.conf.json`
+  (`bundle.resources`) plus the NSIS hook that copies it beside the exe. It is
+  passed explicitly with `--config`; do not rename it to
+  `tauri.windows.conf.json`, because Tauri merges that file into every Windows
+  build and then `cargo check` demands the gitignored DLL on clean checkouts.
 - Portable builds are a flat directory (exe + DLL + README + LICENSE) zipped by
   `scripts/package-portable.ps1`.
-- `.github/workflows/release.yml` releases automatically on `main`: patch
-  version from the latest `v*` tag (first release `1.0.0`), assets, changelog
-  since the previous tag, then commits the released version back. Do not bump
-  versions by hand except for deliberate major/minor changes; use
-  `node scripts/set-version.mjs <version>`.
+- `.github/workflows/release.yml` runs on `v*` tag pushes and manual dispatch,
+  never on ordinary pushes to `main`. A tagged run releases exactly that tag;
+  a manual run skips an already-tagged `HEAD` and otherwise bumps the patch
+  version, then commits the bump back. Both stages libmpv, build the installer
+  and portable zip, write checksums and a changelog since the previous tag.
 
 ## Definition of done
 
