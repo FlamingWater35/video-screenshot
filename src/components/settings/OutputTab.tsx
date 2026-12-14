@@ -69,14 +69,18 @@ export default function OutputTab() {
   const demoMode = useSettingsStore((state) => state.demoMode);
   const timePos = usePlayerStore((state) => state.timePos);
   const fps = usePlayerStore((state) => state.video?.fps ?? null);
+  const media = usePlayerStore((state) => state.media);
 
   const [browsing, setBrowsing] = useState(false);
   const templateRef = useRef<HTMLInputElement>(null);
 
   const seconds = timePos > 0 ? timePos : SAMPLE_SECONDS;
   const ext = output.format === "png" ? "png" : "jpg";
+  const videoName = media
+    ? media.filename.replace(/\.[^.]+$/, "").replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_")
+    : SAMPLE_VIDEO;
   const rendered = previewTemplate(output.template, {
-    videoName: SAMPLE_VIDEO,
+    videoName,
     timestamp: formatCaptureStamp(seconds),
     frame: frameAt(seconds, fps ?? SAMPLE_FPS),
     subsFlag: "raw",
