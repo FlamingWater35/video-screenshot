@@ -80,9 +80,9 @@ second `ffmpeg -ss`.
   anime stay correct. `{frame}` is documented as the *estimated* frame.
 - **HDR-aware output**: HDR10/HLG sources are tone-mapped for SDR
   (`tone-mapping=spline`), and PNG/JPEG output tags the colorspace when enabled.
-- **A usable workbench**: recent files, drag and drop, subtitle/audio track
-  pickers, external subtitle loading, variable speed, collapsible settings,
-  remappable shortcuts and toast feedback with a one-click **Show in folder**.
+- **A usable workbench**: drag and drop, subtitle/audio track pickers, external
+  subtitle loading, variable speed, collapsible settings, remappable shortcuts
+  and toast feedback with a one-click **Show in folder**.
 - **Saved settings**: output, playback and keybinds persist automatically
   through the Tauri store; there is no Apply button.
 - **Demo transport**: without `libmpv-2.dll` the app still opens with a
@@ -111,6 +111,7 @@ Open the drawer with **Settings** or `c`. Changes are saved as you make them.
 | **Tag colorspace** | On | Embed the sRGB/BT.709 profile so the file opens with the colours you saw. |
 | **Folder** | `Pictures/VideoScreenshot` | Where captures are written. Created if missing. |
 | **Filename template** | `{video_name}_{timestamp}_{subs_flag}.{ext}` | Tokens: `{video_name}`, `{timestamp}`, `{frame}`, `{subs_flag}` (`raw`/`subs`), `{ext}`. Collisions get `_1`, `_2`, … |
+| **Overwrite on collision** | Off | Replace an existing file instead of appending a counter suffix. |
 | **Hardware decoding** | On | `hwdec=auto-safe`. Applies to playback and capture; the decoded frame is identical either way. |
 | **Preview scale** | Native | Caps the preview at 1080p/720p/540p **at render time only**. The saved image is always native resolution. |
 | **Short seek** | 5 s | Step used by `Shift+←` / `Shift+→`. |
