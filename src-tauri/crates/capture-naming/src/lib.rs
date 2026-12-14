@@ -50,8 +50,8 @@ pub fn sanitize_file_name(name: &str, fallback: &str) -> String {
     let mut last_was_space = false;
 
     for ch in name.chars() {
-        let replacement = matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
-            || ch.is_control();
+        let replacement =
+            matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || ch.is_control();
         let ch = if replacement { '_' } else { ch };
 
         if ch == ' ' {
@@ -65,8 +65,15 @@ pub fn sanitize_file_name(name: &str, fallback: &str) -> String {
         cleaned.push(ch);
     }
 
-    let cleaned = cleaned.trim().trim_end_matches(['.', ' ']).trim_start_matches(['.', ' ']);
-    let cleaned = if cleaned.is_empty() { fallback } else { cleaned };
+    let cleaned = cleaned
+        .trim()
+        .trim_end_matches(['.', ' '])
+        .trim_start_matches(['.', ' ']);
+    let cleaned = if cleaned.is_empty() {
+        fallback
+    } else {
+        cleaned
+    };
 
     // Keep well below the 255-byte component limit on every target filesystem.
     let mut truncated: String = cleaned.chars().take(180).collect();
@@ -150,7 +157,10 @@ mod tests {
 
     #[test]
     fn leaves_unknown_tokens_visible() {
-        assert_eq!(render_template("{video_name}_{unknown}", &context(1)), "movie_{unknown}");
+        assert_eq!(
+            render_template("{video_name}_{unknown}", &context(1)),
+            "movie_{unknown}"
+        );
     }
 
     #[test]
@@ -190,7 +200,10 @@ mod tests {
             .join("test-tmp")
             .join(format!(
                 "capture-naming-{}",
-                SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
             ));
         ensure_directory(&dir).unwrap();
         fs::write(dir.join("frame.png"), b"one").unwrap();
