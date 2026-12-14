@@ -5,7 +5,10 @@
 #   pwsh -File scripts/setup-libmpv.ps1
 #   pwsh -File scripts/setup-libmpv.ps1 -Version 20261210 -Force
 #
-# Everything this script writes is gitignored.
+# Everything this script writes is gitignored. In GitHub Actions the step
+# passes GH_TOKEN so the release lookup is authenticated (anonymous API calls
+# are rate limited on shared runners); without it the script falls back to the
+# public release page.
 
 [CmdletBinding()]
 param(
@@ -16,6 +19,13 @@ param(
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
+
+trap {
+  $message = $_.Exception.Message
+  Write-Host "::error title=Stage libmpv::$message"
+  Write-Host $_
+  exit 1
+}
 
 $root = Split-Path -Parent $PSScriptRoot
 $resources = Join-Path $root "src-tauri\resources"
@@ -30,14 +40,50 @@ if (-not $Force -and (Test-Path $dllPath) -and (Test-Path $libPath)) {
   exit 0
 }
 
+function Resolve-Assets {
+  param([string]$Tag)
+
+  $headers = @{
+    "User-Agent" = "video-screenshot-build"
+    "Accept"     = "application/vnd.github+json"
+  }
+  if ($env:GH_TOKEN) {
+    $headers["Authorization"] = "Bearer $env:GH_TOKEN"
+  }
+
+  try {
+    $release = Invoke-RestMethod -Headers $headers `
+      -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/tags/$Tag"
+    return @($release.assets)
+  } catch {
+    Write-Host "GitHub API unavailable ($($_.Exception.Message)); reading the release page instead."
+    $page = Invoke-WebRequest -UseBasicParsing `
+      -Headers @{ "User-Agent" = "Mozilla/5.0" } `
+      -Uri "https://github.com/shinchiro/mpv-winbuild-cmake/releases/expanded_assets/$Tag"
+    return @(
+      [regex]::Matches($page.Content, '/(mpv-dev-x86_64-[^"/]+\.7z)"') |
+        ForEach-Object { $_.Groups[1].Value } |
+        Sort-Object -Unique |
+        ForEach-Object {
+          [pscustomobject]@{
+            name                 = $_
+            browser_download_url = "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/$Tag/$_"
+          }
+        }
+    )
+  }
+}
+
 Write-Host "Resolving libmpv dev build $Version..."
 if (-not $AssetUrl) {
-  $release = Invoke-RestMethod `
-    -Headers @{ "User-Agent" = "video-screenshot-build" } `
-    -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/tags/$Version"
-  $asset = $release.assets |
-    Where-Object { $_.name -match '^mpv-dev-x86_64-.*\.7z$' } |
+  $assets = Resolve-Assets -Tag $Version
+  # Prefer the baseline build: the -v3 asset requires AVX2 on end-user CPUs.
+  $asset = $assets |
+    Where-Object { $_.name -match '^mpv-dev-x86_64-.*\.7z$' -and $_.name -notmatch '-v3-' } |
     Select-Object -First 1
+  if (-not $asset) {
+    $asset = $assets | Where-Object { $_.name -match '^mpv-dev-x86_64-.*\.7z$' } | Select-Object -First 1
+  }
   if (-not $asset) {
     throw "No mpv-dev-x86_64 asset found in release $Version"
   }
@@ -47,7 +93,19 @@ if (-not $AssetUrl) {
 $archive = Join-Path $cache ([IO.Path]::GetFileName($AssetUrl))
 if (-not (Test-Path $archive)) {
   Write-Host "Downloading $AssetUrl"
-  Invoke-WebRequest -Uri $AssetUrl -OutFile $archive
+  $downloaded = $false
+  for ($attempt = 1; $attempt -le 3; $attempt++) {
+    try {
+      Invoke-WebRequest -Uri $AssetUrl -OutFile $archive
+      $downloaded = $true
+      break
+    } catch {
+      if ($attempt -eq 3) { throw }
+      Write-Host "Download attempt $attempt failed ($($_.Exception.Message)); retrying."
+      Start-Sleep -Seconds (5 * $attempt)
+    }
+  }
+  if (-not $downloaded) { throw "Could not download $AssetUrl" }
 }
 
 $extract = Join-Path $cache "extract"
@@ -56,10 +114,25 @@ if (Test-Path $extract) {
 }
 New-Item -ItemType Directory -Force $extract | Out-Null
 
-# bsdtar (shipped with Windows) can read 7z archives.
-tar -xf $archive -C $extract
+# bsdtar (shipped with Windows) reads 7z archives. Pin the absolute path so a
+# GNU tar earlier in PATH cannot claim the command.
+$tar = Join-Path $env:SystemRoot "System32\tar.exe"
+if (-not (Test-Path $tar)) { $tar = "tar" }
+Write-Host "Extracting with $tar"
+& $tar -xf $archive -C $extract
 if ($LASTEXITCODE -ne 0) {
-  throw "Failed to extract $archive"
+  $seven = @(
+    "C:\Program Files\7-Zip\7z.exe",
+    "C:\Program Files (x86)\7-Zip\7z.exe"
+  ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+  if (-not $seven) {
+    throw "Failed to extract $archive with tar and 7-Zip is not installed"
+  }
+  Write-Host "tar failed; retrying with $seven"
+  & $seven x $archive "-o$extract" -y | Write-Host
+  if ($LASTEXITCODE -ne 0) {
+    throw "Failed to extract $archive with 7-Zip"
+  }
 }
 
 $dllSource = Get-ChildItem $extract -Recurse -Filter "libmpv-2.dll" | Select-Object -First 1
@@ -83,22 +156,35 @@ if (-not $vsPath) {
   throw "No Visual Studio installation with the x64 C++ toolchain was found"
 }
 
-$hostTools = Get-ChildItem (Join-Path $vsPath "VC\Tools\MSVC") -Recurse -Filter "dumpbin.exe" |
-  Where-Object { $_.FullName -match 'Hostx64\\x64' } |
-  Select-Object -First 1
-$libTool = Get-ChildItem (Join-Path $vsPath "VC\Tools\MSVC") -Recurse -Filter "lib.exe" |
-  Where-Object { $_.FullName -match 'Hostx64\\x64' } |
-  Select-Object -First 1
-if (-not $hostTools -or -not $libTool) {
+function Find-Tool {
+  param([string]$Name)
+
+  $found = & $vswhere -latest -products * `
+    -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+    -find "VC\Tools\MSVC\**\bin\Hostx64\x64\$Name" 2>$null |
+    Where-Object { $_ -and (Test-Path $_) } |
+    Select-Object -First 1
+  if ($found) { return $found }
+
+  return Get-ChildItem (Join-Path $vsPath "VC\Tools\MSVC") -Recurse -Filter $Name |
+    Where-Object { $_.FullName -match 'Hostx64\\x64' } |
+    Select-Object -First 1 -ExpandProperty FullName
+}
+
+$dumpbin = Find-Tool "dumpbin.exe"
+$libTool = Find-Tool "lib.exe"
+if (-not $dumpbin -or -not $libTool) {
   throw "dumpbin.exe/lib.exe were not found in the MSVC toolchain"
 }
 
-$names = & $hostTools.FullName /exports $dllPath 2>&1 |
+$exports = & $dumpbin /exports $dllPath 2>&1
+$names = $exports |
   Select-String -Pattern '^\s+\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+(mpv_\w+)\s*$' |
   ForEach-Object { $_.Matches[0].Groups[1].Value } |
   Sort-Object -Unique
 
 if ($names.Count -lt 10) {
+  Write-Host ($exports | Select-Object -Last 20)
   throw "Unexpected export table: only $($names.Count) mpv_* symbols were found"
 }
 
@@ -106,7 +192,7 @@ $defPath = Join-Path $resources "mpv.def"
 $def = @("LIBRARY libmpv-2.dll", "EXPORTS") + ($names | ForEach-Object { "  $_" })
 Set-Content -Path $defPath -Value $def -Encoding ASCII
 
-& $libTool.FullName /nologo "/def:$defPath" /machine:x64 "/out:$libPath"
+& $libTool /nologo "/def:$defPath" /machine:x64 "/out:$libPath"
 if ($LASTEXITCODE -ne 0) {
   throw "lib.exe failed to create mpv.lib"
 }
