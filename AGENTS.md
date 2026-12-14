@@ -171,9 +171,11 @@ Manual smoke test for playback/capture changes:
   directly *behind* the transparent WebView2 app window, resized from Rust
   window events. It must not be a child of the WebView2 window (DWM
   blur-behind drops child content) and must not be positioned by JS polling.
-- **Linux:** `GtkOverlay` + `GtkGLArea` + libmpv render context. This layer is
-  compiled on Linux CI but has not been validated on a physical X11/Wayland
-  session yet; keep changes conservative and note validation status in PRs.
+- **Linux:** the app builds and its GTK UI runs (verified in WSLg/Xvfb), but
+  the `GtkOverlay` + `GtkGLArea` video surface is opt-in via
+  `VIDEO_SCREENSHOT_LINUX_OVERLAY=1` and has not worked under software GL;
+  it still needs a physical X11/Wayland session. Keep changes conservative and
+  note validation status in PRs.
 - **Locale:** `LC_NUMERIC` must be `C` before `mpv_create()`. GTK resets the
   locale, so `force_c_locale()` runs after GTK initialisation.
 - **NVIDIA + WebKitGTK:** the app sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` when a

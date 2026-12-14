@@ -26,7 +26,7 @@
 <p align="center">
   <img src="docs/screenshots/video.png" alt="Video Screenshot playing an HEVC file with ASS subtitles" width="900">
   <br />
-  <em>A 3840&times;1608 HEVC file with an embedded ASS track: the transport sits above and below the picture, never on top of it.</em>
+  <em>test_video.mkv, 3840&times;1640 HEVC at 03:08, with an embedded subtitle track: the transport sits above and below the picture, never on top of it.</em>
 </p>
 
 ---
@@ -163,8 +163,8 @@ downloads &mdash; nothing else to install.
 
 **Linux:** the repository builds `.deb` and AppImage bundles. The `.deb`
 declares `libmpv2` and `libwebkit2gtk-4.1-0`; install them with your package
-manager if they are not already present. The GTK/WebKitGTK surface layer is
-still experimental; see [Status](#status).
+manager if they are not already present. The app and its UI run, but the native
+video surface is experimental and off by default; see [Status](#status).
 
 ### 💻 Development Setup (From Source)
 
@@ -277,16 +277,22 @@ Collisions append `_1`, `_2`, … unless overwrite is enabled in the template.
 - **Linux says `libmpv.so.2` is missing** &mdash; install `libmpv2`
   (Debian/Ubuntu) or `mpv-libs` (Fedora). The AppImage needs the same runtime
   library from the host.
+- **Linux video area stays empty** &mdash; expected for now: the GTK video
+  surface is opt-in (`VIDEO_SCREENSHOT_LINUX_OVERLAY=1`) and still needs
+  validation on real X11/Wayland hardware. The rest of the player UI works.
 - **Settings feel wrong after experimenting** &mdash; **Reset all** restores the
   defaults; keybind defaults are merged back through the same button.
 
 ### Status
 
 Windows x64 is the primary target and the release build links and bundles
-libmpv. The Linux GTK3 + `GtkGLArea` render-context layer is implemented and
-compiled in CI, but has not been validated on a physical X11 or Wayland session
-yet; treat it as experimental and report what you see. Details and the
-remaining checklist are in [DESIGN.md](DESIGN.md).
+libmpv. The Linux build compiles and its GTK/WebKitGTK UI runs (verified in
+WSLg and under Xvfb), but the experimental `GtkOverlay` + `GtkGLArea` video
+surface reparents the WebView and stopped painting under software GL, so it is
+gated behind `VIDEO_SCREENSHOT_LINUX_OVERLAY=1`. Without it Linux shows the
+player UI with an empty video area; treat the surface as unvalidated on real
+X11/Wayland hardware. Details and the remaining checklist are in
+[DESIGN.md](DESIGN.md).
 
 ---
 

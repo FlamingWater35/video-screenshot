@@ -28,6 +28,9 @@ Initial release.
 - Track switching, external subtitles and automatic settings persistence.
 - Toast feedback with **Open folder**, capture flash and drag-and-drop input.
 - Windows NSIS installer and portable zip with a bundled libmpv runtime.
+- Linux build fixes (gtk-rs 0.18 APIs), with the GTK video surface gated
+  behind `VIDEO_SCREENSHOT_LINUX_OVERLAY=1` while it awaits real X11/Wayland
+  validation; the UI itself runs in WSLg/Xvfb.
 - GitHub Actions release workflow: version from tags, installer + portable
   assets, SHA-256 checksums, changelog from commits and a version commit-back.
 

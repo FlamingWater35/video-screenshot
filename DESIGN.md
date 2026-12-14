@@ -98,9 +98,12 @@ as the base child:
 4. re-queue draws from the update callback through `glib::MainContext`.
 
 GTK gives the same code path on X11 (GLX/EGL) and Wayland (EGL), so no XID
-hacks are needed. **Status:** implemented and compiled on Linux CI, not yet
-validated on a physical Wayland/X11 session in this repository. Treat Linux
-surface work as experimental until the checklist in §11 passes.
+hacks are needed. **Status:** it compiles and the GTK/WebKitGTK UI runs in
+WSLg/Xvfb, but reparenting the WebView stopped painting under software GL
+(the window stayed black), so `attach()` now returns early unless
+`VIDEO_SCREENSHOT_LINUX_OVERLAY=1` is set. The surface still needs a physical
+Wayland/X11 session with a real GPU before it can be enabled by default; see
+§11.
 
 ## 4. Data flow and threading
 
@@ -241,14 +244,18 @@ and the icon pipeline.
 
 Not verifiable in this environment, tracked explicitly:
 
-1. **Linux surface runtime** — needs a Wayland and an X11 session; checklist:
-   video appears above the backdrop, no blank NV12 frame, resize is smooth,
-   drawer blur still composites, NVIDIA fallback works.
-2. **Windows end-to-end with real libmpv** — needs `libmpv-2.dll`; checklist:
-   HW decode path, HDR tone mapping, ASS/PGS capture fidelity, frame stepping
-   across long GOPs.
-3. **Packaging** — NSIS install with `libmpv-2.dll`, `.deb`/AppImage dependency
-   and licensing review (GPL vs LGPL libmpv build).
+1. **Linux surface runtime** — the build and UI are now verified under WSLg and
+   Xvfb; what remains is the video surface itself, which must be checked on a
+   physical X11 and Wayland session with a GPU: video appears above the
+   backdrop, no blank NV12 frame, resize is smooth, drawer blur still
+   composites, NVIDIA fallback works.
+2. **Windows end-to-end with real libmpv** — verified locally with
+   `test_video.mkv` (HEVC/ASS): playback, exact seeking, pause and capture.
+   Still worth repeating on an HDR display for tone mapping and on a PGS rip
+   for bitmap subtitles.
+3. **Packaging** — NSIS installer builds with `libmpv-2.dll`; the silent
+   install path and the `.deb`/AppImage dependency review still need a manual
+   pass, including GPL vs LGPL libmpv licensing.
 4. Pixel-level visual review on a real webview; component tests cover
    behaviour, not rendering.
 
