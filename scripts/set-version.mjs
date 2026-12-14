@@ -43,6 +43,24 @@ function patchCargo(file) {
   console.log(`${file} -> ${version}`);
 }
 
+function patchCargoLock(file) {
+  const path = resolve(root, file);
+  let text;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch {
+    return; // crates have not been resolved yet
+  }
+  // Only the workspace package entry, not arbitrary dependency versions.
+  const pattern = /(name = "video-screenshot"\r?\nversion = ")[^"]+(")/;
+  if (!pattern.test(text)) {
+    throw new Error(`no workspace package entry found in ${file}`);
+  }
+  writeFileSync(path, text.replace(pattern, `$1${version}$2`));
+  console.log(`${file} -> ${version}`);
+}
+
 patchJson("package.json");
 patchJson("src-tauri/tauri.conf.json");
 patchCargo("src-tauri/Cargo.toml");
+patchCargoLock("src-tauri/Cargo.lock");

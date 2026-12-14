@@ -63,6 +63,8 @@ run inside an embedded `libmpv`; React only drives transport and settings.
 | Stage libmpv (Windows) | `npm run libmpv:setup` |
 | NSIS installer with libmpv | `npm run build:windows` |
 | Portable zip | `npm run portable -- -Version 1.0.0` |
+| Linux .deb + AppImage | `npm run build:linux` |
+| Linux portable tarball | `npm run portable:linux` |
 | Diagnose startup problems | `npm run doctor` |
 
 `npm run rust:test` runs the pure `capture-naming` crate. Building or testing
@@ -129,13 +131,18 @@ already provides. If you must, state the reason in the commit message.
   passed explicitly with `--config`; do not rename it to
   `tauri.windows.conf.json`, because Tauri merges that file into every Windows
   build and then `cargo check` demands the gitignored DLL on clean checkouts.
-- Portable builds are a flat directory (exe + DLL + README + LICENSE) zipped by
-  `scripts/package-portable.ps1`.
+- Windows portable builds are a flat directory (exe + DLL + README + LICENSE)
+  zipped by `scripts/package-portable.ps1`. Linux builds a `.deb`, an AppImage
+  and a portable tarball (binary + desktop entry + README) through
+  `scripts/package-portable-linux.sh`; libmpv and WebKitGTK stay system
+  libraries, so the Linux packages are not self-contained.
 - `.github/workflows/release.yml` runs on `v*` tag pushes and manual dispatch,
-  never on ordinary pushes to `main`. A tagged run releases exactly that tag;
-  a manual run skips an already-tagged `HEAD` and otherwise bumps the patch
-  version, then commits the bump back. Both stages libmpv, build the installer
-  and portable zip, write checksums and a changelog since the previous tag.
+  never on ordinary pushes to `main`. Jobs: `prepare` resolves the version
+  (tag runs must match the tag, manual runs bump the patch and push the commit
+  back), `windows` and `linux` build their installers and portable packages,
+  and `publish` collects both artifacts, writes checksums and the changelog
+  since the previous tag. The release tag for a manual run is created by
+  `gh release create --target` at the bump commit, not by a tag push.
 
 ## Definition of done
 

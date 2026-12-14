@@ -3,6 +3,23 @@
 All notable changes to Video Screenshot are listed here. Versions follow
 [Semantic Versioning](https://semver.org/); the first release is `1.0.0`.
 
+## 1.1.0 — 2026-12-14
+
+### Added
+
+- Linux release artifacts: a `.deb` installer, a portable `.tar.gz` directory
+  and a single-file AppImage, built next to the Windows installer and portable
+  zip in every release.
+- `npm run build:linux` and `npm run portable:linux` for local Linux packaging.
+
+### Changed
+
+- The release workflow now has `prepare`, `windows`, `linux` and `publish`
+  jobs. Both platforms upload artifacts; `publish` merges them, writes one
+  `SHA256SUMS.txt` and creates the release. Tag pushes release exactly that
+  tag; manual runs bump the patch, push the bump and create the tag through
+  `gh release create --target`.
+
 ## 1.0.2 — 2026-12-14
 
 ### Fixed

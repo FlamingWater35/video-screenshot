@@ -152,8 +152,11 @@ repository&rsquo;s Releases page:
 
 | File | What it is |
 | :--- | :--- |
-| `Video.Screenshot_<version>_x64-setup.exe` | Per-user NSIS installer (GitHub turns the space into a dot in the asset name). `libmpv-2.dll` is installed beside the executable. No admin rights needed. |
-| `VideoScreenshot_<version>_x64_portable.zip` | A single folder: unzip, run `VideoScreenshot.exe`. No registry entries. |
+| `VideoScreenshot_<version>_x64_setup.exe` | Windows: per-user NSIS installer. `libmpv-2.dll` is installed beside the executable. No admin rights needed. |
+| `VideoScreenshot_<version>_x64_portable.zip` | Windows: a single folder, unzip and run `VideoScreenshot.exe`. No registry entries. |
+| `VideoScreenshot_<version>_amd64.deb` | Linux: Debian/Ubuntu installer. Declares `libmpv2` and `libwebkit2gtk-4.1-0` as dependencies. |
+| `VideoScreenshot_<version>_x64_linux_portable.tar.gz` | Linux: portable directory with the binary, desktop entry and README. Untar and run `./video-screenshot`. |
+| `VideoScreenshot_<version>_x64_linux.AppImage` | Linux: single-file AppImage. Make it executable and run it directly. |
 
 Each release also ships `SHA256SUMS.txt`. The installer is not code-signed, so
 SmartScreen may ask for **More info &rarr; Run anyway** on first launch.
@@ -162,10 +165,12 @@ SmartScreen may ask for **More info &rarr; Run anyway** on first launch.
 (preinstalled on current Windows 10/11). The libmpv DLL is included in both
 downloads &mdash; nothing else to install.
 
-**Linux:** the repository builds `.deb` and AppImage bundles. The `.deb`
-declares `libmpv2` and `libwebkit2gtk-4.1-0`; install them with your package
-manager if they are not already present. The app and its UI run, but the native
-video surface is experimental and off by default; see [Status](#status).
+**Linux:** every release ships a `.deb` installer, a portable tarball and an
+AppImage. All three use the system `libmpv2` and `libwebkit2gtk-4.1-0` (the
+`.deb` installs them for you); the AppImage is single-file but not fully
+self-contained, so install those two libraries once with your package manager.
+The app and its UI run, but the native video surface is experimental and off by
+default; see [Status](#status).
 
 ### 💻 Development Setup (From Source)
 
@@ -200,11 +205,20 @@ npm run build:windows                          # NSIS installer (libmpv bundled)
 npm run portable -- -Version 1.0.0             # one-directory portable zip
 ```
 
+On Linux the equivalent commands are:
+
+```bash
+npm run build:linux                            # .deb and AppImage bundles
+npm run portable:linux                         # one-directory portable tarball
+```
+
 Output lands in `src-tauri/target/release/bundle/` and `dist/`. The GitHub
-Actions workflow (`.github/workflows/release.yml`) does the same on `main`:
-it computes the next patch version from the latest `v*` tag, builds the
-installer and portable zip, writes checksums, publishes the changelog since the
-previous tag, and commits the released version back to the repository.
+Actions workflow (`.github/workflows/release.yml`) builds both platforms: the
+`Windows artifacts` job stages libmpv and produces the installer and portable
+zip, the `Linux artifacts` job produces the `.deb`, the portable tarball and the
+AppImage, and `Publish release` writes checksums and the changelog. A `v*` tag
+releases exactly that tag; a manual run bumps the patch version, pushes the bump
+and releases it. Ordinary pushes to `main` only run CI.
 
 ---
 
