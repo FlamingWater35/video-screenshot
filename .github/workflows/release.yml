@@ -229,6 +229,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -hide_banner -loglevel error -y \
+            -f lavfi -i testsrc=duration=2:size=320x240:rate=24 \
+            -c:v mpeg4 -pix_fmt yuv420p /tmp/smoke.mp4
           appimage="dist/artifacts/VideoScreenshot_${VERSION}_x64_linux.AppImage"
           chmod +x "$appimage"
           mkdir -p /tmp/xdg-run
@@ -240,12 +246,16 @@ jobs:
             WEBKIT_DISABLE_DMABUF_RENDERER=1 \
             WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 \
             XDG_RUNTIME_DIR=/tmp/xdg-run \
-            "$PWD/$appimage" >appimage-smoke.log 2>&1
+            "$PWD/$appimage" /tmp/smoke.mp4 >appimage-smoke.log 2>&1
           code=$?
           set -e
           tail -30 appimage-smoke.log
           if grep -q "player engine unavailable" appimage-smoke.log; then
             echo "::error::AppImage fell back to demo mode: libmpv failed to initialize"
+            exit 1
+          fi
+          if ! grep -q "media loaded:" appimage-smoke.log; then
+            echo "::error::AppImage did not load the test media"
             exit 1
           fi
           if [ "$code" -ne 124 ]; then

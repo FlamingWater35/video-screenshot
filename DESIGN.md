@@ -322,14 +322,21 @@ install/uninstall pass on a real desktop before the first public release.
   Ubuntu 24.04 runner is 0.37, older than current desktop installs; startup
   therefore tolerates unavailable options (e.g. `background-color`) instead of
   failing to demo mode.
+- **Linux video output:** without the opt-in GTK overlay there is no libmpv
+  render context, so the engine uses `vo=null` (0.37 refuses `vo=libmpv` and
+  then never loads the file). Decoding and `screenshot-to-file` still work via
+  `screenshot-sw=yes`. With `VIDEO_SCREENSHOT_LINUX_OVERLAY=1` the engine uses
+  `vo=libmpv` and the overlay's render context.
 - **Portable tarball:** `scripts/package-portable-linux.sh` stages
   `video-screenshot`, a `.desktop` entry, `README.txt` and `LICENSE`, then
   archives them reproducibly (sorted, zeroed ownership/timestamps).
 - **Validation:** the `.deb` (2.8 MB), AppImage (~143 MB) and portable tarball
   (2.6 MB) are built by CI; the Linux job runs the AppImage under Xvfb before
-  uploading and fails if the engine reports demo mode. The GTK/WebKitGTK UI
-  loads and libmpv opens a file. The video surface remains opt-in (§11), and
-  NVIDIA/Wayland combinations still need a physical session.
+  uploading: it generates a short test clip with ffmpeg, opens it in the
+  AppImage and fails if the engine reports demo mode or does not log
+  `media loaded:`. The GTK/WebKitGTK UI loads and libmpv opens the file. The
+  video surface remains opt-in (§11), and NVIDIA/Wayland combinations still
+  need a physical session.
 
 ### Licensing
 

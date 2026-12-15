@@ -140,6 +140,9 @@ already provides. If you must, state the reason in the commit message.
   skips `OptionNotFound` base options because distro libmpv versions differ
   (the Ubuntu 24.04 AppImage bundles mpv 0.37, which lacks
   `background-color`). Do not re-add a strict `?` on `set_option`.
+- On Linux, `vo` is `libmpv` only when `VIDEO_SCREENSHOT_LINUX_OVERLAY=1`
+  (the GTK render context exists); otherwise it is `vo=null`. libmpv 0.37
+  refuses `vo=libmpv` without a render context and never loads media.
 - `.github/workflows/release.yml` runs on `v*` tag pushes and manual dispatch,
   never on ordinary pushes to `main`. Jobs: `prepare` resolves the version
   (tag runs must match the tag, manual runs bump the patch and push the commit

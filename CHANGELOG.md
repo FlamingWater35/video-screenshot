@@ -3,6 +3,19 @@
 All notable changes to Video Screenshot are listed here. Versions follow
 [Semantic Versioning](https://semver.org/); the first release is `1.0.0`.
 
+## 1.1.3 — 2026-12-15
+
+### Fixed
+
+- Linux media loading with libmpv 0.37 (Ubuntu 24.04, including the AppImage
+  and `.deb`): `vo=libmpv` without a render context failed to initialize and
+  the file never loaded, leaving the transport at `--:--:--`. The engine now
+  uses `vo=null` unless `VIDEO_SCREENSHOT_LINUX_OVERLAY=1` enables the GTK
+  render context. Capture still works through `screenshot-sw=yes`.
+- The release smoke test now generates a short clip, opens it in the AppImage
+  and fails unless the engine logs `media loaded:` (in addition to the
+  demo-mode check).
+
 ## 1.1.2 — 2026-12-15
 
 ### Fixed

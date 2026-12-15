@@ -369,7 +369,18 @@ fn base_options(config: &EngineConfig) -> Vec<(&'static str, &'static str)> {
     // surface. On Linux the GTK/OpenGL render context drives the libmpv VO.
     #[cfg(target_os = "windows")]
     let video_output: &[(&str, &str)] = &[("vo", "gpu")];
-    #[cfg(not(target_os = "windows"))]
+    // The GTK overlay creates a render context only when explicitly enabled.
+    // Without one, libmpv 0.37 (Ubuntu 24.04) fails to initialize `vo=libmpv`
+    // and never loads the file; `vo=null` still decodes and supports
+    // screenshot-to-file with `screenshot-sw=yes`.
+    #[cfg(target_os = "linux")]
+    let video_output: &[(&str, &str)] =
+        if std::env::var_os("VIDEO_SCREENSHOT_LINUX_OVERLAY").is_some() {
+            &[("vo", "libmpv")]
+        } else {
+            &[("vo", "null")]
+        };
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     let video_output: &[(&str, &str)] = &[("vo", "libmpv")];
 
     let mut options = vec![
@@ -458,6 +469,13 @@ fn dispatch(mpv: &Mpv, channel: &Arc<Mutex<Option<Channel<PlayerEvent>>>>, event
                 emit(channel, PlayerEvent::VideoParams(Some(params)));
             }
             if let Some(media) = read_media(mpv) {
+                tracing::info!(
+                    "media loaded: {} ({}x{}, {:.2}s)",
+                    media.filename,
+                    media.width,
+                    media.height,
+                    media.duration
+                );
                 emit(channel, PlayerEvent::Media(media));
             }
         }
