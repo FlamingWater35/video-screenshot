@@ -11,7 +11,8 @@
 //! leave the UI usable (audio controls, demo stills). See DESIGN.md.
 
 use std::cell::RefCell;
-use std::ffi::c_void;
+use std::ffi::{c_char, c_void, CString};
+use std::sync::atomic::Ordering;
 use std::sync::OnceLock;
 
 use gtk::prelude::*;
@@ -22,10 +23,12 @@ use webkit2gtk::WebViewExt;
 
 use crate::engine::MpvEngine;
 use crate::error::AppError;
+use crate::platform::gl_stage::GlStage;
 
 thread_local! {
     static AREA: RefCell<Option<gtk::GLArea>> = const { RefCell::new(None) };
     static RENDER: RefCell<Option<RenderContext<'static>>> = const { RefCell::new(None) };
+    static STAGE: RefCell<Option<GlStage>> = const { RefCell::new(None) };
 }
 
 /// Returns whether the NVIDIA/WebKitGTK DMA-BUF workaround is recommended.
@@ -88,6 +91,7 @@ pub fn attach(app: &AppHandle, engine: &MpvEngine) -> Result<(), AppError> {
     webview.show();
 
     let mpv = engine.mpv_static();
+    let percent = engine.preview_percent();
     AREA.with(|slot| *slot.borrow_mut() = Some(area.clone()));
 
     area.connect_realize(move |area| {
@@ -103,13 +107,44 @@ pub fn attach(app: &AppHandle, engine: &MpvEngine) -> Result<(), AppError> {
         area.queue_render();
     });
 
-    area.connect_render(|area, _context| {
+    area.connect_render(move |area, _context| {
         let scale = area.scale_factor().max(1);
         let width = (area.allocated_width() * scale).max(1);
         let height = (area.allocated_height() * scale).max(1);
-        RENDER.with(|slot| {
-            if let Some(context) = slot.borrow().as_ref() {
-                let _ = context.render::<()>(0, width, height, true);
+        let percent = percent.load(Ordering::Relaxed);
+        let loader = gl_proc;
+        STAGE.with(|stage_slot| {
+            let mut stage_guard = stage_slot.borrow_mut();
+            if stage_guard.is_none() {
+                *stage_guard = GlStage::new(&loader);
+                if stage_guard.is_none() {
+                    tracing::warn!(
+                        "OpenGL framebuffer functions unavailable; preview renders at full size"
+                    );
+                }
+            }
+            let rendered = match stage_guard.as_mut() {
+                Some(stage) => RENDER.with(|slot| {
+                    let context_slot = slot.borrow();
+                    let Some(context) = context_slot.as_ref() else {
+                        return false;
+                    };
+                    match stage.render(context, width, height, percent) {
+                        Ok(()) => true,
+                        Err(error) => {
+                            tracing::debug!("preview render failed: {error}");
+                            false
+                        }
+                    }
+                }),
+                None => false,
+            };
+            if !rendered {
+                RENDER.with(|slot| {
+                    if let Some(context) = slot.borrow().as_ref() {
+                        let _ = context.render::<()>(0, width, height, true);
+                    }
+                });
             }
         });
         gtk::glib::Propagation::Stop
@@ -142,36 +177,58 @@ fn build_render_context(mpv: &'static Mpv) -> Result<(), AppError> {
     Ok(())
 }
 
-fn load_proc_address(_ctx: &(), name: &str) -> *mut c_void {
-    static LIBRARY: OnceLock<Option<libloading::Library>> = OnceLock::new();
-    let library = LIBRARY.get_or_init(|| unsafe {
-        libloading::Library::new("libEGL.so.1")
-            .or_else(|_| libloading::Library::new("libGL.so.1"))
-            .ok()
-    });
+fn gl_proc(name: &str) -> *const c_void {
+    load_proc_address(&(), name) as *const c_void
+}
 
-    let Some(library) = library else {
+fn load_proc_address(_ctx: &(), name: &str) -> *mut c_void {
+    static EGL: OnceLock<Option<libloading::Library>> = OnceLock::new();
+    static GL: OnceLock<Option<libloading::Library>> = OnceLock::new();
+    let egl = EGL.get_or_init(|| unsafe { libloading::Library::new("libEGL.so.1").ok() });
+    let gl = GL.get_or_init(|| unsafe { libloading::Library::new("libGL.so.1").ok() });
+    let Ok(cname) = CString::new(name) else {
         return std::ptr::null_mut();
     };
 
     unsafe {
-        if let Ok(get_proc) = library.get::<unsafe extern "C" fn(
-            *const std::os::raw::c_char,
-        ) -> *mut c_void>(b"eglGetProcAddress\0")
-        {
-            if let Ok(symbol) = std::ffi::CString::new(name) {
-                let pointer = get_proc(symbol.as_ptr());
+        if let Some(library) = egl {
+            if let Ok(get_proc) = library
+                .get::<unsafe extern "C" fn(*const c_char) -> *mut c_void>(b"eglGetProcAddress\0")
+            {
+                let pointer = get_proc(cname.as_ptr());
                 if !pointer.is_null() {
                     return pointer;
                 }
             }
         }
 
-        let symbol_name = format!("{name}\0");
-        library
-            .get::<*mut c_void>(symbol_name.as_bytes())
-            .map(|symbol| *symbol)
-            .unwrap_or(std::ptr::null_mut())
+        if let Some(library) = gl {
+            if let Ok(get_proc) = library.get::<unsafe extern "C" fn(*const c_char) -> *mut c_void>(
+                b"glXGetProcAddressARB\0",
+            ) {
+                let pointer = get_proc(cname.as_ptr());
+                if !pointer.is_null() {
+                    return pointer;
+                }
+            }
+            let symbol_name = format!("{name}\0");
+            if let Ok(symbol) = library.get::<*mut c_void>(symbol_name.as_bytes()) {
+                if !(*symbol).is_null() {
+                    return *symbol;
+                }
+            }
+        }
+
+        if let Some(library) = egl {
+            let symbol_name = format!("{name}\0");
+            if let Ok(symbol) = library.get::<*mut c_void>(symbol_name.as_bytes()) {
+                if !(*symbol).is_null() {
+                    return *symbol;
+                }
+            }
+        }
+
+        std::ptr::null_mut()
     }
 }
 
@@ -211,4 +268,16 @@ pub fn set_bounds(
     _height: f64,
 ) -> Result<(), AppError> {
     Ok(())
+}
+
+/// Queues a redraw on the GTK main thread, e.g. after the preview percentage
+/// changed while the player is paused.
+pub fn refresh_preview() {
+    glib::MainContext::default().invoke(|| {
+        AREA.with(|slot| {
+            if let Some(area) = slot.borrow().as_ref() {
+                area.queue_render();
+            }
+        });
+    });
 }

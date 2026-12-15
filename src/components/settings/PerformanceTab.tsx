@@ -2,19 +2,11 @@ import { AlertTriangle } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Field, Kbd, SectionTitle, SegmentedControl, Switch } from "@/components/ui/primitives";
-import { previewScaleWidth } from "@/lib/bridge";
 import { clamp } from "@/lib/format";
 import { displayCombo } from "@/lib/keycombo";
-import type { PreviewScale } from "@/lib/types";
+import { PREVIEW_SCALE_OPTIONS, previewPercentFor } from "@/lib/preview-scale";
 import { usePlayerStore } from "@/stores/playerStore";
 import { useSettingsStore } from "@/stores/settingsStore";
-
-const SCALE_OPTIONS: readonly { value: PreviewScale; label: string }[] = [
-  { value: "native", label: "Native" },
-  { value: "1080", label: "1080p" },
-  { value: "720", label: "720p" },
-  { value: "540", label: "540p" },
-];
 
 const MIN_SEEK = 1;
 const MAX_SEEK = 120;
@@ -106,8 +98,11 @@ export default function PerformanceTab() {
   const seekShortBack = useSettingsStore((state) => state.keybinds.seekShortBack[0] ?? "");
   const seekLongBack = useSettingsStore((state) => state.keybinds.seekLongBack[0] ?? "");
   const video = usePlayerStore((state) => state.video);
+  const autoPreviewPercent = usePlayerStore((state) => state.autoPreviewPercent);
+  const seekLatencyMs = usePlayerStore((state) => state.seekLatencyMs);
 
-  const renderWidth = previewScaleWidth(playback.previewScale);
+  const previewPercent = previewPercentFor(playback.previewScale, autoPreviewPercent);
+  const isAuto = playback.previewScale === "auto";
   const isLinux = platform === "linux";
   const recommended = runtime?.safeGraphicsRecommended ?? false;
 
@@ -118,19 +113,32 @@ export default function PerformanceTab() {
 
         <SegmentedControl
           value={playback.previewScale}
-          options={[...SCALE_OPTIONS]}
+          options={[...PREVIEW_SCALE_OPTIONS]}
           onChange={setPreviewScale}
         />
 
         <p className="text-[0.625rem] leading-relaxed text-muted">
-          Scaling happens at render time only. Captured frames always come from the source at full
-          resolution.
+          The preview renders at a percentage of the video viewport, then scales up to fill it.
+          Captured frames always come from the full-resolution source.
         </p>
+
+        {isAuto ? (
+          <p className="text-[0.625rem] leading-relaxed text-faint">
+            Auto starts at 100% and steps down when seeks run slow, then steps back up when they are
+            consistently quick.
+          </p>
+        ) : null}
 
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[0.625rem] text-faint">
           <span>
-            {renderWidth === null ? "render at source width" : `render ${renderWidth} px wide`}
+            {isAuto ? `auto · ${previewPercent}% of viewport` : `${previewPercent}% of viewport`}
           </span>
+          {isAuto && seekLatencyMs !== null ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>last seek {Math.round(seekLatencyMs)} ms</span>
+            </>
+          ) : null}
           <span aria-hidden="true">·</span>
           <span>
             {video ? `capture ${video.width} × ${video.height}` : "capture at source resolution"}

@@ -8,21 +8,34 @@
 //! layer, so the transport bars and toasts float over the video while the
 //! video itself is composited by DWM as a normal window.
 //!
+//! Preview quality is controlled at render time: the window owns a WGL OpenGL
+//! context, libmpv renders through the render API into an FBO sized to the
+//! selected percentage of the viewport, and the FBO is blitted up to the whole
+//! window. `screenshot-to-file` still reads the untouched full-resolution
+//! decoded frame. If WGL or the render context is unavailable the backend
+//! falls back to `vo=gpu` + `wid` (full-resolution preview only).
+//!
 //! The surface is repositioned from Rust window events (never polled from JS)
 //! and re-inserted behind the app window whenever the app is focused, so the
 //! two windows always move together.
 
-use std::ffi::{c_void, OsString};
+use std::cell::RefCell;
+use std::ffi::{c_char, c_void, CString, OsString};
 use std::os::windows::ffi::OsStrExt;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, Once};
 
+use libmpv2::render::{OpenGLInitParams, RenderContext, RenderParam, RenderParamApiType};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use tauri::{AppHandle, Manager, WebviewWindow, WindowEvent};
 
 use crate::engine::MpvEngine;
 use crate::error::AppError;
+use crate::platform::gl_stage::GlStage;
 
 type Hwnd = isize;
+type Hdc = *mut c_void;
+type Hglrc = *mut c_void;
 
 #[derive(Clone, Copy)]
 struct Bounds {
@@ -36,9 +49,23 @@ struct Bounds {
 static BOUNDS: Mutex<Option<Bounds>> = Mutex::new(None);
 static SURFACE: Mutex<Option<Hwnd>> = Mutex::new(None);
 
+thread_local! {
+    static RENDER_STATE: RefCell<Option<RenderState>> = const { RefCell::new(None) };
+}
+
+struct RenderState {
+    hwnd: Hwnd,
+    hdc: Hdc,
+    glrc: Hglrc,
+    context: RenderContext<'static>,
+    stage: GlStage,
+    percent: Arc<AtomicU8>,
+    pending: Arc<AtomicBool>,
+}
+
 const WS_POPUP: u32 = 0x8000_0000;
 const WS_VISIBLE: u32 = 0x1000_0000;
-/// Paint the idle surface black instead of showing the desktop through it.
+/// Paint the idle GDI fallback surface black instead of showing the desktop.
 const SS_BLACKRECT: u32 = 0x0000_0004;
 const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
 const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
@@ -46,7 +73,23 @@ const SWP_NOACTIVATE: u32 = 0x0010;
 const SW_SHOWNOACTIVATE: i32 = 4;
 const SW_HIDE: i32 = 0;
 
+const WM_DESTROY: u32 = 0x0002;
+const WM_SIZE: u32 = 0x0005;
+const WM_PAINT: u32 = 0x000f;
+const WM_ERASEBKGND: u32 = 0x0014;
+const WM_NCHITTEST: u32 = 0x0084;
+const WM_APP_RENDER: u32 = 0x8001;
+const HTTRANSPARENT: isize = -1;
+
+const PFD_DOUBLEBUFFER: u32 = 0x0000_0001;
+const PFD_DRAW_TO_WINDOW: u32 = 0x0000_0004;
+const PFD_SUPPORT_OPENGL: u32 = 0x0000_0020;
+const PFD_TYPE_RGBA: u8 = 0;
+const PFD_MAIN_PLANE: u8 = 0;
+const BLACK_BRUSH: i32 = 4;
+
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct Rect {
     left: i32,
     top: i32,
@@ -54,10 +97,99 @@ struct Rect {
     bottom: i32,
 }
 
+impl Rect {
+    const EMPTY: Self = Self {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+}
+
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct Point {
     x: i32,
     y: i32,
+}
+
+#[repr(C)]
+struct PixelFormatDescriptor {
+    n_size: u16,
+    n_version: u16,
+    dw_flags: u32,
+    i_pixel_type: u8,
+    c_color_bits: u8,
+    c_red_bits: u8,
+    c_red_shift: u8,
+    c_green_bits: u8,
+    c_green_shift: u8,
+    c_blue_bits: u8,
+    c_blue_shift: u8,
+    c_alpha_bits: u8,
+    c_alpha_shift: u8,
+    c_accum_bits: u8,
+    c_accum_red_bits: u8,
+    c_accum_green_bits: u8,
+    c_accum_blue_bits: u8,
+    c_accum_alpha_bits: u8,
+    c_depth_bits: u8,
+    c_stencil_bits: u8,
+    c_aux_buffers: u8,
+    i_layer_type: u8,
+    b_reserved: u8,
+    dw_layer_mask: u32,
+    dw_visible_mask: u32,
+    dw_damage_mask: u32,
+}
+
+impl PixelFormatDescriptor {
+    fn rgba() -> Self {
+        Self {
+            n_size: std::mem::size_of::<Self>() as u16,
+            n_version: 1,
+            dw_flags: PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER,
+            i_pixel_type: PFD_TYPE_RGBA,
+            c_color_bits: 32,
+            c_red_bits: 8,
+            c_red_shift: 0,
+            c_green_bits: 8,
+            c_green_shift: 0,
+            c_blue_bits: 8,
+            c_blue_shift: 0,
+            c_alpha_bits: 8,
+            c_alpha_shift: 0,
+            c_accum_bits: 0,
+            c_accum_red_bits: 0,
+            c_accum_green_bits: 0,
+            c_accum_blue_bits: 0,
+            c_accum_alpha_bits: 0,
+            c_depth_bits: 0,
+            c_stencil_bits: 0,
+            c_aux_buffers: 0,
+            i_layer_type: PFD_MAIN_PLANE,
+            b_reserved: 0,
+            dw_layer_mask: 0,
+            dw_visible_mask: 0,
+            dw_damage_mask: 0,
+        }
+    }
+}
+
+#[repr(C)]
+struct WndClassExW {
+    cb_size: u32,
+    style: u32,
+    lpfn_wnd_proc: Option<unsafe extern "system" fn(Hwnd, u32, usize, isize) -> isize>,
+    cb_cls_extra: i32,
+    cb_wnd_extra: i32,
+    h_instance: isize,
+    h_icon: isize,
+    h_cursor: isize,
+    hbr_background: isize,
+    lpsz_menu_name: *const u16,
+    lpsz_class_name: *const u16,
+    h_icon_sm: isize,
 }
 
 #[link(name = "user32")]
@@ -75,7 +207,7 @@ extern "system" {
         height: i32,
         parent: Hwnd,
         menu: Hwnd,
-        instance: Hwnd,
+        instance: isize,
         param: *mut c_void,
     ) -> Hwnd;
     fn SetWindowPos(
@@ -89,6 +221,38 @@ extern "system" {
     ) -> i32;
     fn ShowWindow(hwnd: Hwnd, cmd: i32) -> i32;
     fn DestroyWindow(hwnd: Hwnd) -> i32;
+    fn DefWindowProcW(hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize) -> isize;
+    fn RegisterClassExW(class: *const WndClassExW) -> u16;
+    fn PostMessageW(hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize) -> i32;
+    fn GetDC(hwnd: Hwnd) -> Hdc;
+    fn ReleaseDC(hwnd: Hwnd, hdc: Hdc) -> i32;
+    fn ValidateRect(hwnd: Hwnd, rect: *const Rect) -> i32;
+}
+
+#[link(name = "gdi32")]
+extern "system" {
+    fn ChoosePixelFormat(hdc: Hdc, format: *const PixelFormatDescriptor) -> i32;
+    fn SetPixelFormat(
+        hdc: Hdc,
+        format: i32,
+        format_descriptor: *const PixelFormatDescriptor,
+    ) -> i32;
+    fn SwapBuffers(hdc: Hdc) -> i32;
+    fn GetStockObject(index: i32) -> isize;
+}
+
+#[link(name = "opengl32")]
+extern "system" {
+    fn wglCreateContext(hdc: Hdc) -> Hglrc;
+    fn wglMakeCurrent(hdc: Hdc, glrc: Hglrc) -> i32;
+    fn wglDeleteContext(glrc: Hglrc) -> i32;
+    fn wglGetProcAddress(name: *const c_char) -> *const c_void;
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetModuleHandleW(name: *const u16) -> isize;
+    fn GetProcAddress(module: isize, name: *const c_char) -> *const c_void;
 }
 
 pub fn attach(app: &AppHandle, engine: &MpvEngine) -> Result<(), AppError> {
@@ -97,39 +261,33 @@ pub fn attach(app: &AppHandle, engine: &MpvEngine) -> Result<(), AppError> {
         .ok_or_else(|| AppError::Internal("main window is missing".to_string()))?;
 
     let parent = parent_hwnd(&window)?;
-    let surface = create_surface(parent)?;
+    let surface = match try_attach_render(parent, engine) {
+        Ok(surface) => {
+            tracing::info!("libmpv render surface attached to window {surface}");
+            surface
+        }
+        Err(error) => {
+            tracing::warn!(
+                "OpenGL preview surface unavailable ({error}); falling back to vo=gpu + wid"
+            );
+            engine.set_video_output("gpu")?;
+            engine.set_flag("screenshot-sw", true)?;
+            let surface = create_gdi_surface(parent)?;
+            engine.attach_handle(surface as i64)?;
+            tracing::info!("libmpv gpu surface attached to window {surface}");
+            surface
+        }
+    };
+
     if let Ok(mut slot) = SURFACE.lock() {
         *slot = Some(surface);
     }
-
-    engine.attach_handle(surface as i64)?;
     sync_surface(&window, parent, surface);
     unsafe {
         ShowWindow(surface, SW_SHOWNOACTIVATE);
     }
 
-    let app_window = window.clone();
-    window.on_window_event(move |event| match event {
-        WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
-            sync_surface(&app_window, parent, surface);
-        }
-        WindowEvent::ScaleFactorChanged { .. } => {
-            sync_surface(&app_window, parent, surface);
-        }
-        WindowEvent::Focused(true) => {
-            // Focusing the app raises it; put the video straight back behind.
-            sync_surface(&app_window, parent, surface);
-        }
-        WindowEvent::Destroyed => unsafe {
-            DestroyWindow(surface);
-            if let Ok(mut slot) = SURFACE.lock() {
-                *slot = None;
-            }
-        },
-        _ => {}
-    });
-
-    tracing::info!("libmpv surface attached to window {surface}");
+    install_events(&window, parent, surface);
     Ok(())
 }
 
@@ -161,6 +319,41 @@ pub fn set_bounds(
     Ok(())
 }
 
+/// Asks the OpenGL surface to redraw the current frame, e.g. after the
+/// preview percentage changed while the player is paused.
+pub fn refresh_preview() {
+    let surface = SURFACE.lock().ok().and_then(|slot| *slot);
+    if let Some(surface) = surface {
+        unsafe {
+            PostMessageW(surface, WM_APP_RENDER, 0, 0);
+        }
+    }
+}
+
+fn install_events(window: &WebviewWindow, parent: Hwnd, surface: Hwnd) {
+    let app_window = window.clone();
+    window.on_window_event(move |event| match event {
+        WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
+            sync_surface(&app_window, parent, surface);
+        }
+        WindowEvent::ScaleFactorChanged { .. } => {
+            sync_surface(&app_window, parent, surface);
+        }
+        WindowEvent::Focused(true) => {
+            // Focusing the app raises it; put the video straight back behind.
+            sync_surface(&app_window, parent, surface);
+        }
+        WindowEvent::Destroyed => unsafe {
+            destroy_render_state(surface);
+            DestroyWindow(surface);
+            if let Ok(mut slot) = SURFACE.lock() {
+                *slot = None;
+            }
+        },
+        _ => {}
+    });
+}
+
 fn parent_hwnd(window: &WebviewWindow) -> Result<Hwnd, AppError> {
     let handle = window
         .window_handle()
@@ -174,15 +367,193 @@ fn parent_hwnd(window: &WebviewWindow) -> Result<Hwnd, AppError> {
     }
 }
 
-fn create_surface(parent: Hwnd) -> Result<Hwnd, AppError> {
+/// Creates the GL-backed surface and switches libmpv to the render API. On
+/// failure the caller falls back to the `vo=gpu` + `wid` path.
+fn try_attach_render(parent: Hwnd, engine: &MpvEngine) -> Result<Hwnd, AppError> {
+    let surface = create_render_surface(parent)?;
+    if let Err(error) = setup_render_state(surface, engine) {
+        destroy_render_state(surface);
+        unsafe {
+            DestroyWindow(surface);
+        }
+        return Err(error);
+    }
+    Ok(surface)
+}
+
+fn create_render_surface(parent: Hwnd) -> Result<Hwnd, AppError> {
+    let instance = register_render_class();
+    let class = wide("VideoScreenshotSurface");
+    let title = wide("video-screenshot surface");
+    let mut rect = Rect::EMPTY;
+    unsafe {
+        GetClientRect(parent, &mut rect);
+    }
+    let width = (rect.right - rect.left).max(1);
+    let height = (rect.bottom - rect.top).max(1);
+
+    let surface = unsafe {
+        CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            class.as_ptr(),
+            title.as_ptr(),
+            WS_POPUP | WS_VISIBLE,
+            0,
+            0,
+            width,
+            height,
+            0,
+            0,
+            instance,
+            std::ptr::null_mut(),
+        )
+    };
+    if surface == 0 {
+        return Err(AppError::Engine(
+            "CreateWindowExW failed for the OpenGL video surface".to_string(),
+        ));
+    }
+
+    unsafe {
+        // Insert behind the app window and pin the size to its client area.
+        SetWindowPos(surface, parent, 0, 0, width, height, SWP_NOACTIVATE);
+    }
+
+    Ok(surface)
+}
+
+fn setup_render_state(surface: Hwnd, engine: &MpvEngine) -> Result<(), AppError> {
+    let hdc = unsafe { GetDC(surface) };
+    if hdc.is_null() {
+        return Err(AppError::Engine(
+            "GetDC failed for the OpenGL video surface".to_string(),
+        ));
+    }
+
+    let descriptor = PixelFormatDescriptor::rgba();
+    let format = unsafe { ChoosePixelFormat(hdc, &descriptor) };
+    if format == 0 || unsafe { SetPixelFormat(hdc, format, &descriptor) } == 0 {
+        unsafe {
+            ReleaseDC(surface, hdc);
+        }
+        return Err(AppError::Engine(
+            "no usable OpenGL pixel format for the video surface".to_string(),
+        ));
+    }
+
+    let glrc = unsafe { wglCreateContext(hdc) };
+    if glrc.is_null() {
+        unsafe {
+            ReleaseDC(surface, hdc);
+        }
+        return Err(AppError::Engine(
+            "wglCreateContext failed for the video surface".to_string(),
+        ));
+    }
+    if unsafe { wglMakeCurrent(hdc, glrc) } == 0 {
+        unsafe {
+            wglDeleteContext(glrc);
+            ReleaseDC(surface, hdc);
+        }
+        return Err(AppError::Engine(
+            "wglMakeCurrent failed for the video surface".to_string(),
+        ));
+    }
+
+    let guard = GlGuard {
+        hwnd: surface,
+        hdc,
+        glrc,
+        armed: true,
+    };
+
+    // SwapBuffers with no interval lets the frame be presented right away;
+    // mpv's render timing still paces playback.
+    if let Some(swap_interval) =
+        unsafe { load_optional::<unsafe extern "system" fn(i32) -> i32>("wglSwapIntervalEXT") }
+    {
+        unsafe {
+            swap_interval(0);
+        }
+    }
+
+    let loader = |name: &str| opengl_proc(name);
+    let stage = GlStage::new(&loader).ok_or_else(|| {
+        AppError::Engine("required OpenGL framebuffer functions are unavailable".to_string())
+    })?;
+
+    engine.set_video_output("libmpv")?;
+    let mpv = engine.mpv_static();
+    let params = vec![
+        RenderParam::ApiType(RenderParamApiType::OpenGl),
+        RenderParam::InitParams(OpenGLInitParams {
+            get_proc_address,
+            ctx: (),
+        }),
+        RenderParam::AdvancedControl(true),
+    ];
+    let mut context = mpv.create_render_context(params).map_err(|error| {
+        AppError::Engine(format!("cannot create the libmpv render context: {error}"))
+    })?;
+
+    let pending = Arc::new(AtomicBool::new(false));
+    let pending_callback = Arc::clone(&pending);
+    context.set_update_callback(move || {
+        if pending_callback.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let posted = unsafe { PostMessageW(surface, WM_APP_RENDER, 0, 0) };
+        if posted == 0 {
+            pending_callback.store(false, Ordering::SeqCst);
+        }
+    });
+
+    // vo=libmpv does not expose a software-screenable frame; use the render
+    // API's GPU readback (enabled by AdvancedControl above) instead so
+    // `screenshot-to-file` still receives the full-resolution source frame.
+    engine.set_flag("screenshot-sw", false)?;
+
+    RENDER_STATE.with(|slot| {
+        *slot.borrow_mut() = Some(RenderState {
+            hwnd: surface,
+            hdc,
+            glrc,
+            context,
+            stage,
+            percent: engine.preview_percent(),
+            pending,
+        });
+    });
+
+    // Ownership of the DC and GL context moved into the thread-local state.
+    std::mem::forget(guard);
+    Ok(())
+}
+
+struct GlGuard {
+    hwnd: Hwnd,
+    hdc: Hdc,
+    glrc: Hglrc,
+    armed: bool,
+}
+
+impl Drop for GlGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        unsafe {
+            wglMakeCurrent(std::ptr::null_mut(), std::ptr::null_mut());
+            wglDeleteContext(self.glrc);
+            ReleaseDC(self.hwnd, self.hdc);
+        }
+    }
+}
+
+fn create_gdi_surface(parent: Hwnd) -> Result<Hwnd, AppError> {
     let class = wide("STATIC");
     let title = wide("video-screenshot surface");
-    let mut rect = Rect {
-        left: 0,
-        top: 0,
-        right: 1,
-        bottom: 1,
-    };
+    let mut rect = Rect::EMPTY;
     unsafe {
         GetClientRect(parent, &mut rect);
     }
@@ -256,7 +627,164 @@ fn sync_surface(window: &WebviewWindow, parent: Hwnd, surface: Hwnd) {
             height,
             SWP_NOACTIVATE,
         );
+        // WM_SIZE normally triggers the redraw, but explicitly requesting one
+        // also covers resizes where the size did not change (e.g. DPI move).
+        PostMessageW(surface, WM_APP_RENDER, 0, 0);
     }
+}
+
+fn register_render_class() -> isize {
+    static REGISTER: Once = Once::new();
+    unsafe {
+        let instance = GetModuleHandleW(std::ptr::null());
+        REGISTER.call_once(|| {
+            let class_name: &'static [u16] =
+                Box::leak(wide("VideoScreenshotSurface").into_boxed_slice());
+            let class = WndClassExW {
+                cb_size: std::mem::size_of::<WndClassExW>() as u32,
+                style: 0,
+                lpfn_wnd_proc: Some(surface_wndproc),
+                cb_cls_extra: 0,
+                cb_wnd_extra: 0,
+                h_instance: instance,
+                h_icon: 0,
+                h_cursor: 0,
+                hbr_background: GetStockObject(BLACK_BRUSH),
+                lpsz_menu_name: std::ptr::null(),
+                lpsz_class_name: class_name.as_ptr(),
+                h_icon_sm: 0,
+            };
+            RegisterClassExW(&class);
+        });
+        instance
+    }
+}
+
+unsafe extern "system" fn surface_wndproc(
+    hwnd: Hwnd,
+    msg: u32,
+    wparam: usize,
+    lparam: isize,
+) -> isize {
+    match msg {
+        WM_APP_RENDER | WM_SIZE => {
+            render_surface(hwnd);
+            0
+        }
+        WM_PAINT => {
+            ValidateRect(hwnd, std::ptr::null());
+            render_surface(hwnd);
+            0
+        }
+        WM_ERASEBKGND => 1,
+        WM_NCHITTEST => HTTRANSPARENT,
+        WM_DESTROY => {
+            destroy_render_state(hwnd);
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+fn render_surface(hwnd: Hwnd) {
+    RENDER_STATE.with(|slot| {
+        let Ok(mut guard) = slot.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = guard.as_mut() else {
+            return;
+        };
+        if state.hwnd != hwnd {
+            return;
+        }
+        state.pending.store(false, Ordering::SeqCst);
+        if unsafe { wglMakeCurrent(state.hdc, state.glrc) } == 0 {
+            return;
+        }
+
+        let mut rect = Rect::EMPTY;
+        unsafe {
+            GetClientRect(hwnd, &mut rect);
+        }
+        let width = (rect.right - rect.left).max(1);
+        let height = (rect.bottom - rect.top).max(1);
+        let percent = state.percent.load(Ordering::Relaxed);
+        let _ = state.context.update();
+        if let Err(error) = state.stage.render(&state.context, width, height, percent) {
+            tracing::debug!("preview render failed: {error}");
+            return;
+        }
+        unsafe {
+            SwapBuffers(state.hdc);
+        }
+        state.context.report_swap();
+    });
+}
+
+fn destroy_render_state(hwnd: Hwnd) {
+    RENDER_STATE.with(|slot| {
+        let Ok(mut guard) = slot.try_borrow_mut() else {
+            return;
+        };
+        let matches = guard.as_ref().is_some_and(|state| state.hwnd == hwnd);
+        if !matches {
+            return;
+        }
+        let Some(state) = guard.take() else {
+            return;
+        };
+        let RenderState {
+            hwnd,
+            hdc,
+            glrc,
+            context,
+            mut stage,
+            ..
+        } = state;
+        unsafe {
+            wglMakeCurrent(hdc, glrc);
+        }
+        stage.dispose();
+        // Drop the render context while its GL context is still current.
+        drop(context);
+        unsafe {
+            wglMakeCurrent(std::ptr::null_mut(), std::ptr::null_mut());
+            wglDeleteContext(glrc);
+            ReleaseDC(hwnd, hdc);
+        }
+    });
+}
+
+fn get_proc_address(_ctx: &(), name: &str) -> *mut c_void {
+    opengl_proc(name) as *mut c_void
+}
+
+fn opengl_proc(name: &str) -> *const c_void {
+    let Ok(cname) = CString::new(name) else {
+        return std::ptr::null();
+    };
+    unsafe {
+        let pointer = wglGetProcAddress(cname.as_ptr());
+        // wglGetProcAddress reports failure as 0, 1, 2, 3 or -1.
+        if !pointer.is_null() && pointer as usize > 3 && pointer as isize != -1 {
+            return pointer;
+        }
+        let module = GetModuleHandleW(wide("opengl32.dll").as_ptr());
+        if module == 0 {
+            return std::ptr::null();
+        }
+        GetProcAddress(module, cname.as_ptr())
+    }
+}
+
+/// Loads an optional GL/WGL extension entry point. Used for vsync control,
+/// which is not required for rendering.
+unsafe fn load_optional<T: Copy>(name: &str) -> Option<T> {
+    let pointer = opengl_proc(name);
+    if pointer.is_null() {
+        return None;
+    }
+    Some(std::mem::transmute_copy(&pointer))
 }
 
 fn wide(value: &str) -> Vec<u16> {

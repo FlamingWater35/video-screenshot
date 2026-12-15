@@ -9,7 +9,7 @@
 //!   lives for the whole process by design.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 
@@ -17,6 +17,7 @@ use libmpv2::events::Event;
 use libmpv2::{Format, Mpv};
 use tauri::ipc::Channel;
 
+use crate::engine::preview;
 use crate::error::AppError;
 use crate::ipc::{EngineConfig, MediaInfo, PlayerEvent, TrackInfo, TrackKind, VideoParams};
 
@@ -43,6 +44,9 @@ pub struct MpvEngine {
     config: RwLock<EngineConfig>,
     scrub_muted: AtomicBool,
     mute_before_scrub: AtomicBool,
+    /// Render scale (percentage of the video viewport) shared with the
+    /// platform render surface. The surface reads it on every frame.
+    preview_percent: Arc<AtomicU8>,
 }
 
 impl MpvEngine {
@@ -68,7 +72,14 @@ impl MpvEngine {
         // Leak once; the mpv handle is process-wide and the Linux render
         // context needs a `'static` borrow.
         let mpv: &'static Mpv = Box::leak(Box::new(mpv));
+        // Forward mpv's own errors to tracing; the event loop below
+        // receives them as `Event::LogMessage`.
+        unsafe {
+            libmpv2_sys::mpv_request_log_messages(mpv.ctx.as_ptr(), c"error".as_ptr());
+        }
 
+        let preview_percent =
+            preview::effective_percent(&config.preview_scale, Some(config.preview_percent));
         let engine = Self {
             mpv,
             channel: Arc::new(Mutex::new(None)),
@@ -77,6 +88,7 @@ impl MpvEngine {
             config: RwLock::new(config.clone()),
             scrub_muted: AtomicBool::new(false),
             mute_before_scrub: AtomicBool::new(false),
+            preview_percent: Arc::new(AtomicU8::new(preview_percent)),
         };
 
         engine.install_observers()?;
@@ -137,10 +149,23 @@ impl MpvEngine {
         }
     }
 
-    /// The leaked libmpv handle, for the Linux render context.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    /// The leaked libmpv handle, for the platform render contexts.
+    #[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
     pub fn mpv_static(&self) -> &'static Mpv {
         self.mpv
+    }
+
+    /// Shared render-scale percentage for the platform render surface.
+    pub fn preview_percent(&self) -> Arc<AtomicU8> {
+        Arc::clone(&self.preview_percent)
+    }
+
+    /// Selects the video output. Used by surface embedding to switch from
+    /// `vo=gpu` to the libmpv render API and back if the GL path fails.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub fn set_video_output(&self, vo: &str) -> Result<(), AppError> {
+        self.mpv.set_property("vo", vo)?;
+        Ok(())
     }
 
     pub fn shutdown(&self) {
@@ -176,6 +201,7 @@ impl MpvEngine {
         self.property_string("mpv-version")
     }
 
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     pub fn attach_handle(&self, handle: i64) -> Result<(), AppError> {
         // `wid` must be set before the VO is created; the window is only
         // forced once the host surface is known.
@@ -320,22 +346,11 @@ impl MpvEngine {
         }
         let hwdec = if config.hwdec { "auto-safe" } else { "no" };
         self.mpv.set_property("hwdec", hwdec)?;
-        self.apply_preview_scale(config);
+        self.preview_percent.store(
+            preview::effective_percent(&config.preview_scale, Some(config.preview_percent)),
+            Ordering::Relaxed,
+        );
         Ok(())
-    }
-
-    /// Preview scaling is applied at render time (`video-scale-*`), never via
-    /// `vf`, so `screenshot-to-file` still sees the native decoded frame.
-    pub fn apply_preview_scale(&self, config: &EngineConfig) {
-        let target = preview_target_width(&config.preview_scale);
-        let factor = match (target, self.video_size()) {
-            (Some(target), Some((width, _))) if width > 0 => {
-                (target as f64 / width as f64).min(1.0)
-            }
-            _ => 1.0,
-        };
-        let _ = self.mpv.set_property("video-scale-x", factor);
-        let _ = self.mpv.set_property("video-scale-y", factor);
     }
 
     fn mute_for_scrub(&self) {
@@ -364,9 +379,9 @@ impl Drop for MpvEngine {
 
 fn base_options(config: &EngineConfig) -> Vec<(&'static str, &'static str)> {
     let hwdec = if config.hwdec { "auto-safe" } else { "no" };
-    // On Windows the video is embedded into the surface window via `wid`,
-    // which the libmpv render-API VO does not drive; the GPU VO owns that
-    // surface. On Linux the GTK/OpenGL render context drives the libmpv VO.
+    // On Windows the surface backend switches to `vo=libmpv` once its OpenGL
+    // render context exists, and falls back to `vo=gpu` + `wid` otherwise.
+    // On Linux the GTK/OpenGL render context drives the libmpv VO.
     #[cfg(target_os = "windows")]
     let video_output: &[(&str, &str)] = &[("vo", "gpu")];
     // The GTK overlay creates a render context only when explicitly enabled.
@@ -414,15 +429,6 @@ fn base_options(config: &EngineConfig) -> Vec<(&'static str, &'static str)> {
     options.push(("hwdec", hwdec));
     options.extend(video_output.iter().copied());
     options
-}
-
-fn preview_target_width(preview_scale: &str) -> Option<u32> {
-    match preview_scale {
-        "1080" => Some(1920),
-        "720" => Some(1280),
-        "540" => Some(960),
-        _ => None,
-    }
 }
 
 fn dispatch(mpv: &Mpv, channel: &Arc<Mutex<Option<Channel<PlayerEvent>>>>, event: Event) {
@@ -484,6 +490,14 @@ fn dispatch(mpv: &Mpv, channel: &Arc<Mutex<Option<Channel<PlayerEvent>>>>, event
         }
         Event::Shutdown => {
             tracing::debug!("mpv shutdown event");
+        }
+        Event::LogMessage {
+            prefix,
+            level,
+            text,
+            ..
+        } => {
+            tracing::warn!("mpv [{prefix}/{level}]: {}", text.trim_end());
         }
         _ => {}
     }

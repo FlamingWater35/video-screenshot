@@ -18,3 +18,5 @@ pub fn set_bounds(
 ) -> Result<(), AppError> {
     Ok(())
 }
+
+pub fn refresh_preview() {}

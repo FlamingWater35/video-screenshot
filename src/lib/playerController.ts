@@ -6,6 +6,31 @@ import { useUiStore } from "@/stores/uiStore";
 
 let exactTimer: number | null = null;
 let pendingExact: number | null = null;
+let seekRequestedAt: number | null = null;
+
+/**
+ * Marks the moment a seek was sent to the engine. `usePlayerBridge` consumes it
+ * when the engine reports `seeking: false`, which measures request→completion
+ * latency. Scrubbing resets the mark on every move, so a long drag is not
+ * mistaken for one slow decode.
+ */
+function markSeekRequest(): void {
+  seekRequestedAt = performance.now();
+}
+
+/** Clears the request mark without producing a sample (e.g. when media changes). */
+export function resetSeekLatency(): void {
+  seekRequestedAt = null;
+}
+
+/** Request→completion latency in milliseconds, or null when no fresh seek is pending. */
+export function takeSeekLatency(now = performance.now()): number | null {
+  const started = seekRequestedAt;
+  seekRequestedAt = null;
+  if (started === null) return null;
+  const latency = now - started;
+  return Number.isFinite(latency) && latency >= 0 && latency <= 10_000 ? latency : null;
+}
 
 export function describeError(error: unknown): PlayerError {
   if (typeof error === "string") return { code: "engine", message: error };
@@ -73,6 +98,7 @@ export async function seekTo(seconds: number, exact = true): Promise<void> {
   const { duration } = usePlayerStore.getState();
   const target = Math.min(Math.max(0, seconds), duration || seconds);
   playerActions.setTimePos(target);
+  markSeekRequest();
   try {
     if (exact) await bridge.seekExact(target);
     else await bridge.seekScrub(target);
@@ -103,9 +129,11 @@ export async function nudge(
     if (pendingExact === null) return;
     const value = pendingExact;
     pendingExact = null;
+    markSeekRequest();
     void bridge.seekExact(value).catch(reportError);
   }, 140);
 
+  markSeekRequest();
   try {
     await bridge.seekScrub(target);
   } catch (error) {

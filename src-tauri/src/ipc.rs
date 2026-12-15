@@ -165,14 +165,24 @@ fn default_true() -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EngineConfig {
+    /// `"auto" | "100" | "80" | "60"`.
     pub preview_scale: String,
+    /// Effective render percentage picked by the auto monitor (ignored by
+    /// explicit modes).
+    #[serde(default = "default_preview_percent")]
+    pub preview_percent: u8,
     pub hwdec: bool,
+}
+
+fn default_preview_percent() -> u8 {
+    100
 }
 
 impl Default for EngineConfig {
     fn default() -> Self {
         Self {
-            preview_scale: "native".to_string(),
+            preview_scale: "auto".to_string(),
+            preview_percent: 100,
             hwdec: true,
         }
     }

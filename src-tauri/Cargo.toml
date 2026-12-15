@@ -19,6 +19,7 @@ tauri-build = { version = "2", features = [] }
 capture-naming = { path = "crates/capture-naming" }
 libc = "0.2"
 libmpv2 = { version = "7", default-features = true, features = ["render"] }
+libmpv2-sys = "4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = [] }

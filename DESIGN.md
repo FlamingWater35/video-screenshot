@@ -69,14 +69,24 @@ Consequences that the UI must respect:
 
 ### Windows
 
-1. Create a borderless top-level `STATIC` window (`WS_POPUP`, `WS_EX_TOOLWINDOW`,
-   `WS_EX_NOACTIVATE`, `SS_BLACKRECT`) and hand its handle to libmpv (`wid`)
-   with `vo=gpu` (D3D11).
-2. Keep it directly *behind* the transparent Tauri window
+1. **Preferred path (OpenGL preview stage):** create a borderless top-level
+   window with its own WGL context, set `vo=libmpv`, and bind a libmpv
+   `RenderContext` (`AdvancedControl`). libmpv renders each frame into the
+   offscreen FBO from `platform/gl_stage.rs`; the FBO is sized to the preview
+   percentage of the viewport's physical pixels, then blitted up to fill the
+   whole viewport. `screenshot-sw=no` is used so captures read the full
+   decoded GPU frame; `screenshot-to-file` still writes native resolution.
+2. **Fallback path:** if the WGL/render context cannot be created, fall back to
+   a borderless top-level `STATIC` window (`WS_POPUP`, `WS_EX_TOOLWINDOW`,
+   `WS_EX_NOACTIVATE`, `SS_BLACKRECT`) with `vo=gpu` (D3D11), `wid`, and
+   `screenshot-sw=yes`.
+3. Keep the surface directly *behind* the transparent Tauri window
    (`SetWindowPos(surface, app_hwnd, ...)`), sized to the app's client area
    (`GetClientRect` + `ClientToScreen`, physical pixels).
-3. Re-sync on `WindowEvent::Resized` / `Moved` / `ScaleFactorChanged` /
-   `Focused(true)`, hide it while minimized, and destroy it on close.
+4. Re-sync on `WindowEvent::Resized` / `Moved` / `ScaleFactorChanged` /
+   `Focused(true)`, hide it while minimized, and destroy it on close. Preview
+   percentage changes post a render request to the surface rather than
+   polling from JS.
 
 The surface cannot be a child of the WebView2 window: Tauri's transparent
 window uses DWM blur-behind, and DWM drops GDI/DXGI child content from that
@@ -94,7 +104,10 @@ as the base child:
 1. make the WebView background transparent,
 2. create a libmpv render context (`MPV_RENDER_API_TYPE_OPENGL`) on the GL
    area's context, with an `eglGetProcAddress`-backed loader,
-3. render into `fbo = 0` with `area.allocated_width/height × scale_factor`,
+3. render into an offscreen FBO sized to the preview percentage of
+   `area.allocated_width/height × scale_factor`, then blit it up to `fbo = 0`
+   (falling back to direct full-size rendering if the GL blit path is
+   unavailable),
 4. re-queue draws from the update callback through `glib::MainContext`.
 
 GTK gives the same code path on X11 (GLX/EGL) and Wayland (EGL), so no XID
@@ -155,8 +168,19 @@ React (Zustand) ⇄ invoke() ⇄ Tauri commands ⇄ Arc<MpvEngine> ⇄ libmpv
 5. Wait until the temp file exists and its size is stable, then rename to the
    final path (same directory, so the rename is atomic).
 
-Preview scaling uses `video-scale-x/y` at render time, so the capture path never
-sees a scaled frame.
+Preview scaling never touches the decode chain. `engine/preview.rs` maps the
+setting (`auto`, `100`, `80`, `60`) to a percentage; `platform/gl_stage.rs`
+renders libmpv into an RGBA8 FBO at that percentage of the viewport's physical
+pixels and blits the result up to fill the viewport with linear filtering. The
+capture path still calls `screenshot-to-file` at native resolution.
+
+In **Auto**, the frontend starts at 100% and measures request→`seeking:false`
+latency for seeks initiated by the UI (`playerController.ts` →
+`usePlayerBridge.ts`). Three consecutive seeks slower than 120 ms step the
+percentage down (100 → 80 → 60, with a 1.5 s cooldown); twenty consecutive
+seeks faster than 45 ms step it back up (with a 4 s cooldown). Medium latencies
+reset both streaks, and a new media load resets to 100%. The effective
+percentage is sent with `EngineConfig` (`previewScale` + `previewPercent`).
 
 ## 7. Frontend architecture
 
@@ -215,8 +239,9 @@ dark tile, amber viewfinder corners around a frame with a lens.
   (`video-screenshot.settings.v1`).
 - Output: PNG/JPEG, compression/quality sliders, folder picker, template with
   token chips and live preview, high-bit-depth and colorspace tagging.
-- Performance: preview scale (native/1080/720/540), hardware decoding, short
-  and long seek intervals (seconds), Linux-only safe graphics note.
+- Performance: preview scale (Auto/100%/80%/60% of the viewport), hardware
+  decoding, short and long seek intervals (seconds), Linux-only safe graphics
+  note. Auto shows the current percentage and the last measured seek latency.
 - Keybinds: canonical combos built from `event.key` (layout-aware), letters
   keep their case (`s` ≠ `S`), named keys get `Shift+`, modifiers ordered
   `Ctrl+Alt+Meta`. Duplicate detection, per-action reset and global reset.

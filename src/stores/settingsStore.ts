@@ -1,6 +1,7 @@
 import { create } from "zustand";
 
 import { normalizeCombo } from "@/lib/keycombo";
+import { normalizePreviewScale } from "@/lib/preview-scale";
 import type {
   ActionId,
   AppPlatform,
@@ -63,7 +64,7 @@ const defaultOutput = (directory: string): OutputSettings => ({
 });
 
 const defaultPlayback: PlaybackSettings = {
-  previewScale: "native",
+  previewScale: "auto",
   hwdec: true,
   seekShort: 5,
   seekLong: 30,
@@ -100,7 +101,11 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
       platform: runtime.platform,
       runtime,
       output: { ...defaultOutput(directory), ...persisted?.output, directory },
-      playback: { ...defaultPlayback, ...persisted?.playback },
+      playback: {
+        ...defaultPlayback,
+        ...persisted?.playback,
+        previewScale: normalizePreviewScale(persisted?.playback?.previewScale),
+      },
       keybinds: mergeKeybinds(persisted?.keybinds),
       capturingAction: null,
       keybindError: null,

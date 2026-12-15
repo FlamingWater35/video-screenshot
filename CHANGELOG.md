@@ -3,6 +3,23 @@
 All notable changes to Video Screenshot are listed here. Versions follow
 [Semantic Versioning](https://semver.org/); the first release is `1.0.0`.
 
+## Unreleased
+
+### Added
+
+- Preview scale modes are now **Auto**, **100%**, **80%** and **60%** of the
+  video viewport. Auto starts at 100% and adapts to seek latency, showing the
+  current percentage and the last measured seek.
+
+### Changed
+
+- Preview downscaling no longer shrinks the video region inside the viewport:
+  libmpv renders into an offscreen FBO at the selected percentage and the image
+  is scaled up to fill the area. Captures remain full-resolution native frames
+  (including ASS/PGS subtitles when requested).
+- Existing saved preview preferences (`native`, `1080`, `720`, `540`) migrate
+  to Auto.
+
 ## 1.1.3 — 2026-12-15
 
 ### Fixed

@@ -17,7 +17,6 @@ import type {
   CaptureResult,
   EngineConfig,
   PlayerEvent,
-  PreviewScale,
   RuntimeInfo,
 } from "./types";
 import { SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS } from "./types";
@@ -265,18 +264,4 @@ export async function getStartupFile(): Promise<string | null> {
 export async function revealItem(path: string): Promise<void> {
   if (isDemo) return;
   await revealItemInDir(path);
-}
-
-/** Preview scale → target render width, mirrored in Rust. */
-export function previewScaleWidth(scale: PreviewScale): number | null {
-  switch (scale) {
-    case "native":
-      return null;
-    case "1080":
-      return 1920;
-    case "720":
-      return 1280;
-    case "540":
-      return 960;
-  }
 }

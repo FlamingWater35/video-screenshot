@@ -72,7 +72,9 @@ export type PlayerEvent =
   | { event: "error"; data: PlayerError };
 
 export type OutputFormat = "png" | "jpg";
-export type PreviewScale = "native" | "1080" | "720" | "540";
+/** Preview render mode: auto adapts, the numbers are percentages of the viewport. */
+export type PreviewScale = "auto" | "100" | "80" | "60";
+export type PreviewPercent = 100 | 80 | 60;
 
 export interface OutputSettings {
   directory: string;
@@ -109,6 +111,8 @@ export interface CaptureOptions {
 
 export interface EngineConfig {
   previewScale: PreviewScale;
+  /** Effective percentage chosen by the auto monitor; explicit modes ignore it. */
+  previewPercent: PreviewPercent;
   hwdec: boolean;
 }
 

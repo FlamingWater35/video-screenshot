@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-import type { MediaInfo, PlayerError, TrackInfo, VideoParams } from "@/lib/types";
+import type { MediaInfo, PlayerError, PreviewPercent, TrackInfo, VideoParams } from "@/lib/types";
 
 export type PlayerStatus = "idle" | "loading" | "ready" | "error";
 
@@ -17,6 +17,10 @@ interface PlayerStore {
   error: PlayerError | null;
   capturing: boolean;
   subtitleVisible: boolean;
+  /** Percentage currently selected by the auto preview monitor. */
+  autoPreviewPercent: PreviewPercent;
+  /** Last measured request→completion seek latency, for the settings panel. */
+  seekLatencyMs: number | null;
 }
 
 const initial: PlayerStore = {
@@ -32,6 +36,8 @@ const initial: PlayerStore = {
   error: null,
   capturing: false,
   subtitleVisible: true,
+  autoPreviewPercent: 100,
+  seekLatencyMs: null,
 };
 
 export const usePlayerStore = create<PlayerStore>(() => ({ ...initial }));
@@ -96,6 +102,14 @@ export const playerActions = {
 
   setSubtitleVisible(subtitleVisible: boolean): void {
     usePlayerStore.setState({ subtitleVisible });
+  },
+
+  setAutoPreviewPercent(autoPreviewPercent: PreviewPercent): void {
+    usePlayerStore.setState({ autoPreviewPercent });
+  },
+
+  setSeekLatency(seekLatencyMs: number | null): void {
+    usePlayerStore.setState({ seekLatencyMs });
   },
 };
 
