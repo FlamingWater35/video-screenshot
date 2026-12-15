@@ -49,7 +49,17 @@ impl MpvEngine {
     pub fn new(config: &EngineConfig) -> Result<Self, AppError> {
         let mpv = Mpv::with_initializer(|init| {
             for (name, value) in base_options(config) {
-                init.set_option(name, value)?;
+                match init.set_option(name, value) {
+                    Ok(()) => {}
+                    // Distro libmpv builds differ in optional settings (Ubuntu
+                    // 24.04 ships mpv 0.37 without `background-color`). A
+                    // missing cosmetic option must not drop the app to demo
+                    // mode; keep it for Windows builds that do support it.
+                    Err(libmpv2::Error::Raw(libmpv2::mpv_error::OptionNotFound)) => {
+                        tracing::debug!("libmpv does not support option {name}; skipping");
+                    }
+                    Err(error) => return Err(error),
+                }
             }
             Ok(())
         })

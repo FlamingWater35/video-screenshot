@@ -134,8 +134,12 @@ already provides. If you must, state the reason in the commit message.
 - Windows portable builds are a flat directory (exe + DLL + README + LICENSE)
   zipped by `scripts/package-portable.ps1`. Linux builds a `.deb`, an AppImage
   and a portable tarball (binary + desktop entry + README) through
-  `scripts/package-portable-linux.sh`; libmpv and WebKitGTK stay system
-  libraries, so the Linux packages are not self-contained.
+  `scripts/package-portable-linux.sh`. The `.deb` and tarball use the system
+  libmpv2/WebKitGTK; the AppImage bundles libmpv, WebKitGTK and GTK.
+- A missing optional mpv option must not fail startup: `MpvEngine::new`
+  skips `OptionNotFound` base options because distro libmpv versions differ
+  (the Ubuntu 24.04 AppImage bundles mpv 0.37, which lacks
+  `background-color`). Do not re-add a strict `?` on `set_option`.
 - `.github/workflows/release.yml` runs on `v*` tag pushes and manual dispatch,
   never on ordinary pushes to `main`. Jobs: `prepare` resolves the version
   (tag runs must match the tag, manual runs bump the patch and push the commit

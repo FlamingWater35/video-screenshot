@@ -3,6 +3,22 @@
 All notable changes to Video Screenshot are listed here. Versions follow
 [Semantic Versioning](https://semver.org/); the first release is `1.0.0`.
 
+## 1.1.2 — 2026-12-15
+
+### Fixed
+
+- The AppImage no longer starts in demo mode on Ubuntu 24.04 builds. Its
+  bundled libmpv 0.37 does not support the optional `background-color` option;
+  startup now skips unsupported options instead of failing engine
+  initialization.
+- The Linux release job smoke-tests the AppImage under Xvfb before uploading
+  and fails if the engine reports demo mode.
+
+### Changed
+
+- Documentation now matches packaging: the AppImage bundles libmpv, WebKitGTK
+  and GTK, while the `.deb` and portable tarball use the system libraries.
+
 ## 1.1.1 — 2026-12-14
 
 ### Fixed

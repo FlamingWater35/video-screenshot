@@ -166,11 +166,12 @@ SmartScreen may ask for **More info &rarr; Run anyway** on first launch.
 downloads &mdash; nothing else to install.
 
 **Linux:** every release ships a `.deb` installer, a portable tarball and an
-AppImage. All three use the system `libmpv2` and `libwebkit2gtk-4.1-0` (the
-`.deb` installs them for you); the AppImage is single-file but not fully
-self-contained, so install those two libraries once with your package manager.
-The app and its UI run, but the native video surface is experimental and off by
-default; see [Status](#status).
+AppImage. The `.deb` and portable tarball use the system `libmpv2` and
+`libwebkit2gtk-4.1-0` (the `.deb` installs them for you). The AppImage bundles
+libmpv, WebKitGTK and GTK, so it does not need those packages; it still relies
+on the host's graphics/X11/Wayland libraries. The app and its UI run, but the
+native video surface is experimental and off by default; see
+[Status](#status).
 
 ### 💻 Development Setup (From Source)
 
@@ -290,8 +291,8 @@ Collisions append `_1`, `_2`, … unless overwrite is enabled in the template.
   graphics** and restart. It sets `WEBKIT_DISABLE_DMABUF_RENDERER=1`, which
   sidesteps a known WebKitGTK/DMA-BUF problem on proprietary drivers.
 - **Linux says `libmpv.so.2` is missing** &mdash; install `libmpv2`
-  (Debian/Ubuntu) or `mpv-libs` (Fedora). The AppImage needs the same runtime
-  library from the host.
+  (Debian/Ubuntu) or `mpv-libs` (Fedora). The AppImage bundles its own libmpv
+  and does not need the system package.
 - **Linux video area stays empty** &mdash; expected for now: the GTK video
   surface is opt-in (`VIDEO_SCREENSHOT_LINUX_OVERLAY=1`) and still needs
   validation on real X11/Wayland hardware. The rest of the player UI works.
