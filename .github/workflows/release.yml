@@ -69,7 +69,8 @@ jobs:
               echo "::error::Version files were already $version."
               exit 1
             fi
-            git add package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
+            git add package.json package-lock.json src-tauri/tauri.conf.json \
+              src-tauri/Cargo.toml src-tauri/Cargo.lock
             git commit -m "chore(release): $tag"
             git push origin HEAD:main
             echo "Releasing manually as $tag"

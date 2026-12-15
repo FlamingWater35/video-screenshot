@@ -68,14 +68,17 @@ function patchNpmLock(file) {
   } catch {
     return; // dependencies have not been installed yet
   }
-  let next = text.replace(/^(\s*"version":\s*")[^"]+(")/m, `$1${version}$2`);
-  next = next.replace(
-    /("packages":\s*\{\s*"":\s*\{\s*"name":\s*"[^"]+",\s*"version":\s*")[^"]+(")/,
-    `$1${version}$2`,
-  );
-  if (next === text) {
+  const rootPattern = /^(\s*"version":\s*")[^"]+(")/m;
+  if (!rootPattern.test(text)) {
     throw new Error(`no root package version found in ${file}`);
   }
+  let next = text.replace(rootPattern, `$1${version}$2`);
+  const packagesPattern =
+    /("packages":\s*\{\s*"":\s*\{\s*"name":\s*"[^"]+",\s*"version":\s*")[^"]+(")/;
+  if (!packagesPattern.test(next)) {
+    throw new Error(`no packages[""] version found in ${file}`);
+  }
+  next = next.replace(packagesPattern, `$1${version}$2`);
   writeFileSync(path, next);
   console.log(`${file} -> ${version}`);
 }
