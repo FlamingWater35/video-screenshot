@@ -7,6 +7,7 @@ import { loadExternalSubtitle, openVideoDialog, toggleFullscreen } from "@/lib/p
 import type { ActionId, KeybindMap } from "@/lib/types";
 import { usePlayerStore } from "@/stores/playerStore";
 import { useSettingsStore } from "@/stores/settingsStore";
+import { selectUpdateAvailable, useUpdaterStore } from "@/stores/updaterStore";
 
 const CODEC_LABELS: Record<string, string> = {
   hevc: "HEVC",
@@ -81,6 +82,7 @@ export default function TopBar() {
   const drawerOpen = useSettingsStore((state) => state.drawerOpen);
   const toggleDrawer = useSettingsStore((state) => state.toggleDrawer);
   const keybinds = useSettingsStore((state) => state.keybinds);
+  const updateAvailable = useUpdaterStore(selectUpdateAvailable);
 
   const hasMedia = status === "ready" && media !== null;
   const openHint = hintFor(keybinds, "openFile");
@@ -193,8 +195,9 @@ export default function TopBar() {
           <span className="mx-0.5 h-4 w-px bg-line/70" aria-hidden="true" />
 
           <IconButton
-            label={`Settings${settingsHint}`}
+            label={`Settings${settingsHint}${updateAvailable ? " — update available" : ""}`}
             active={drawerOpen}
+            indicator={updateAvailable}
             onClick={toggleDrawer}
             className="pointer-events-auto"
           >

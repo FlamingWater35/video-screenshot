@@ -11,6 +11,7 @@ const FALLBACK_DIRECTORY =
 function fallbackRuntime(): RuntimeInfo {
   return {
     platform: "unknown",
+    version: "demo",
     mpvVersion: null,
     vo: null,
     demo: isDemo,

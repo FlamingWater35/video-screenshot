@@ -35,6 +35,7 @@
 
 - [✨ About & Key Features](#-about--key-features)
 - [⚙️ Settings Reference](#️-settings-reference)
+- [🔄 Updates](#-updates)
 - [🚀 Quick Setup](#-quick-setup)
   - [📦 Pre-built Releases](#-pre-built-releases-recommended)
   - [💻 Development Setup (From Source)](#-development-setup-from-source)
@@ -87,6 +88,10 @@ second `ffmpeg -ss`.
   and toast feedback with a one-click **Show in folder**.
 - **Saved settings**: output, playback and keybinds persist automatically
   through the Tauri store; there is no Apply button.
+- **Keeps itself current**: installed Windows builds and Linux AppImages check
+  for updates after launch, mark the Settings icon with an amber dot, download
+  with a progress bar and restart into the new version after confirmation.
+  Portable builds open the release page instead.
 - **Demo transport**: without `libmpv-2.dll` the app still opens with a
   simulated player, so the UI can be reviewed in a browser (`npm run dev`).
 
@@ -119,6 +124,7 @@ Open the drawer with **Settings** or `c`. Changes are saved as you make them.
 | **Short seek** | 5 s | Step used by `Shift+←` / `Shift+→`. |
 | **Long seek** | 30 s | Step used by `Ctrl+←` / `Ctrl+→`. |
 | **Safe graphics** | Off | Linux/NVIDIA workaround that disables the WebKitGTK DMA-BUF renderer; takes effect after a restart. |
+| **Updates** | Settings &rarr; Updates | Installed Windows builds and Linux AppImages download, verify and install the latest release in place. Portable builds, `.deb` and portable tarballs open the release page. |
 | **Keybinds** | See below | Any action can be remapped; conflicts are flagged before they are saved. `s` and `S` are distinct bindings and are never case-folded. |
 
 </details>
@@ -144,6 +150,30 @@ seek intervals can be typed normally.
 
 ---
 
+## 🔄 Updates
+
+Installed Windows builds (the NSIS installer) and Linux AppImages update
+themselves. The app checks for a newer GitHub release about a second after
+launch and every six hours while it stays open. When an update is found, the
+Settings icon gets a small amber dot; open **Settings &rarr; Updates** to see
+the new version. **Update to vX.Y.Z** downloads the platform asset with a
+progress bar, verifies its SHA-256 against the release's `SHA256SUMS.txt`, and
+then asks whether to restart. **Restart and update** installs the new version
+and reopens the app; **Later** keeps the downloaded update ready for when you
+are.
+
+- Windows spawns the silent NSIS installer and waits for it to relaunch the app.
+- Linux replaces the running AppImage beside it (its folder must be writable)
+  and relaunches it.
+- Portable builds, `.deb` packages and portable tarballs cannot replace
+  themselves. They still check and show **New release available** with an
+  **Open latest release** button instead of an update button.
+- Updates are not code-signed; integrity rests on HTTPS and the SHA-256
+  checksums published with the release. If an update fails, use the error
+  panel's retry button or download the release manually.
+
+---
+
 ## 🚀 Quick Setup
 
 ### 📦 Pre-built Releases (Recommended)
@@ -162,6 +192,9 @@ repository&rsquo;s Releases page:
 
 Each release also ships `SHA256SUMS.txt`. The installer is not code-signed, so
 SmartScreen may ask for **More info &rarr; Run anyway** on first launch.
+The Windows installer and the Linux AppImage can update themselves from
+**Settings &rarr; Updates**; the portable archives and `.deb` open the release
+page instead.
 
 **Windows:** Windows 10 1809+ / Windows 11, x64, with the WebView2 runtime
 (preinstalled on current Windows 10/11). The libmpv DLL is included in both
@@ -300,6 +333,12 @@ Collisions append `_1`, `_2`, … unless overwrite is enabled in the template.
   validation on real X11/Wayland hardware. The rest of the player UI works.
 - **Settings feel wrong after experimenting** &mdash; **Reset all** restores the
   defaults; keybind defaults are merged back through the same button.
+- **No update indicator appears** &mdash; the check runs after launch and every
+  six hours; use **Check for updates** in **Settings &rarr; Updates** to check
+  immediately. A failed check shows the network error there.
+- **An update cannot be installed** &mdash; only the Windows installer and the
+  Linux AppImage self-update. The AppImage's folder must be writable; portable
+  builds and `.deb` packages link to the release page instead.
 
 ### Status
 

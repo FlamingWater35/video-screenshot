@@ -8,7 +8,7 @@
 
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 
 import { DEMO_MEDIA_PATH, demoEngine } from "./demo-engine";
 import type {
@@ -18,6 +18,9 @@ import type {
   EngineConfig,
   PlayerEvent,
   RuntimeInfo,
+  UpdateCheck,
+  UpdateDownload,
+  UpdateProgress,
 } from "./types";
 import { SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS } from "./types";
 
@@ -51,6 +54,7 @@ export async function getRuntimeInfo(): Promise<RuntimeInfo> {
         : "windows";
     return {
       platform,
+      version: "demo",
       mpvVersion: "demo build 0.41.0",
       vo: "demo",
       demo: true,
@@ -264,4 +268,50 @@ export async function getStartupFile(): Promise<string | null> {
 export async function revealItem(path: string): Promise<void> {
   if (isDemo) return;
   await revealItemInDir(path);
+}
+
+const RELEASES_PAGE = "https://github.com/FlamingWater35/video-screenshot/releases/latest";
+
+/**
+ * Checks the latest GitHub release through the Rust backend. The in-browser
+ * demo has no native updater; it reports a current demo build without
+ * pretending an update exists.
+ */
+export async function checkForUpdate(): Promise<UpdateCheck> {
+  if (!isTauri) {
+    return {
+      currentVersion: "demo",
+      latestVersion: "demo",
+      available: false,
+      selfUpdate: false,
+      releaseUrl: RELEASES_PAGE,
+      releaseName: null,
+      assetName: null,
+      assetSize: null,
+    };
+  }
+  guardTauri();
+  return invoke<UpdateCheck>("updater_check");
+}
+
+export async function downloadUpdate(
+  onProgress: (progress: UpdateProgress) => void,
+): Promise<UpdateDownload> {
+  guardTauri();
+  const progressChannel = new Channel<UpdateProgress>();
+  progressChannel.onmessage = onProgress;
+  return invoke<UpdateDownload>("updater_download", { channel: progressChannel });
+}
+
+export async function applyUpdate(): Promise<void> {
+  guardTauri();
+  await invoke("updater_apply");
+}
+
+export async function openReleasePage(url: string): Promise<void> {
+  if (!isTauri) {
+    window.open(url, "_blank", "noopener,noreferrer");
+    return;
+  }
+  await openUrl(url);
 }

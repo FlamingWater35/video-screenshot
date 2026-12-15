@@ -284,7 +284,48 @@ Not verifiable in this environment, tracked explicitly:
 4. Pixel-level visual review on a real webview; component tests cover
    behaviour, not rendering.
 
-## 12. Packaging, releases and licensing
+## 12. In-app updater
+
+Updates are implemented in-app (`src-tauri/src/updater.rs`) instead of
+`tauri-plugin-updater`, because releases are not code-signed and the portable
+and `.deb` builds must point users at the release page rather than pretend to
+self-update.
+
+**Check.** The frontend checks about a second after launch and every six hours
+(`useUpdater.ts`), or on demand from **Settings → Updates**. `updater_check`
+queries GitHub's latest-release API and compares semantic versions. The result
+is stored in `UpdaterState` together with the matching platform asset and the
+`SHA256SUMS.txt` asset; a release without them is still announced, but
+`selfUpdate` is `false`. The settings icon and the Updates tab show an amber
+dot whenever an update is known (available, downloading, ready, installing, or
+an error with a known update).
+
+**Which builds can self-update.** Windows only when `uninstall.exe` is next to
+the running executable (the NSIS install; the portable folder has no
+uninstaller). Linux only when `APPIMAGE` points at the running AppImage; the
+`.deb` and portable tarball link to the release page.
+
+**Download and apply.** `updater_download` streams the platform asset to a
+`.part` file under the OS temp directory, emitting `UpdateProgress` over a
+Tauri `Channel` (throttled to ~10 Hz), verifies the byte count, SHA-256 against
+the release checksums, and the executable magic (`MZ` / ELF), then renames the
+file into place. When it finishes, the UI shows a restart confirmation; **Later**
+leaves the update downloaded. `updater_apply` re-hashes the file, then:
+
+- Windows: spawns the NSIS installer with `/S /UPDATE /R` and no console
+  window (`CREATE_NO_WINDOW`, null stdio). The installer reuses the previous
+  install directory from the registry and relaunches the app when finished.
+  The app exits immediately after spawning it.
+- Linux: copies the new AppImage beside the current one, preserves executable
+  permissions, renames the current AppImage to a backup, renames the new one
+  into place, launches it with null stdio, then removes the backup. The old
+  process then exits; a failure restores the backup.
+
+No update signing key is used; integrity relies on HTTPS plus the checksums
+published in the same GitHub release. Checks run in `spawn_blocking` so the UI
+thread never waits on the network.
+
+## 13. Packaging, releases and licensing
 
 ### Windows: libmpv is bundled
 
@@ -330,8 +371,11 @@ install/uninstall pass on a real desktop before the first public release.
 3. `linux` installs the Tauri/Linux dependencies, builds the `.deb` and
    AppImage, packages the portable tarball and uploads `linux-dist`.
 4. `publish` downloads both artifact sets at the version commit, writes
-   `SHA256SUMS.txt` and a changelog from `git log <previous-tag>..HEAD`
-   (filtering release bumps), then creates the GitHub release. A tag run uses
+   `SHA256SUMS.txt`, and assembles release notes from `git log
+   <previous-tag>..HEAD` (filtering release bumps). The notes start with
+   `## Downloads`, then `### Windows` and `### Linux` tables of build/file
+   links to the release assets, a link to `SHA256SUMS.txt`, and finally
+   `## Changes` with one `- subject (hash)` line per commit. A tag run uses
    `--verify-tag`; a manual run uses `gh release create --target <commit>`,
    which creates the tag without firing a tag-push workflow.
 

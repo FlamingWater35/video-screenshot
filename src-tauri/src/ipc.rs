@@ -192,6 +192,7 @@ impl Default for EngineConfig {
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeInfo {
     pub platform: String,
+    pub version: String,
     pub mpv_version: Option<String>,
     pub vo: Option<String>,
     pub demo: bool,

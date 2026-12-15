@@ -63,6 +63,7 @@ impl AppState {
 
         RuntimeInfo {
             platform: platform_name(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
             mpv_version: engine.and_then(|engine| engine.mpv_version()),
             vo: engine.and_then(|engine| engine.property_string("vo")),
             demo: engine.is_none(),

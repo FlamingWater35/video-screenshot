@@ -6,6 +6,7 @@ mod error;
 mod ipc;
 mod platform;
 mod state;
+mod updater;
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -35,6 +36,7 @@ pub fn run() {
     let safe_graphics_recommended = false;
 
     tauri::Builder::default()
+        .manage(crate::updater::UpdaterState::new())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
@@ -59,8 +61,12 @@ pub fn run() {
             commands::player_add_subtitle,
             commands::capture_frame,
             commands::apply_engine_config,
+            commands::updater_check,
+            commands::updater_download,
+            commands::updater_apply,
         ])
         .setup(move |app| {
+            updater::cleanup_temp();
             let config = EngineConfig::default();
 
             let engine = match MpvEngine::new(&config) {

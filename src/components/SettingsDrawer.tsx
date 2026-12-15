@@ -9,11 +9,14 @@ import { useSettingsStore } from "@/stores/settingsStore";
 import KeybindsTab from "./settings/KeybindsTab";
 import OutputTab from "./settings/OutputTab";
 import PerformanceTab from "./settings/PerformanceTab";
+import UpdatesTab from "./settings/UpdatesTab";
+import { selectUpdateAvailable, useUpdaterStore } from "@/stores/updaterStore";
 
 const TABS: readonly { id: SettingsTab; label: string }[] = [
   { id: "keybinds", label: "Keybinds" },
   { id: "output", label: "Output" },
   { id: "performance", label: "Performance" },
+  { id: "updates", label: "Updates" },
 ];
 
 /** How long the footer reset stays armed before it disarms itself. */
@@ -27,6 +30,7 @@ export default function SettingsDrawer() {
   const resetAll = useSettingsStore((state) => state.resetAll);
   const demoMode = useSettingsStore((state) => state.demoMode);
   const platform = useSettingsStore((state) => state.platform);
+  const updateAvailable = useUpdaterStore(selectUpdateAvailable);
 
   const panelRef = useRef<HTMLElement>(null);
   const tabRefs = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({});
@@ -105,8 +109,10 @@ export default function SettingsDrawer() {
       <KeybindsTab />
     ) : activeTab === "output" ? (
       <OutputTab />
-    ) : (
+    ) : activeTab === "performance" ? (
       <PerformanceTab />
+    ) : (
+      <UpdatesTab />
     );
 
   return (
@@ -156,7 +162,15 @@ export default function SettingsDrawer() {
               onKeyDown={handleTabKeyDown}
               className="tab-pill flex-1"
             >
-              {tab.label}
+              <span className="inline-flex items-center justify-center gap-1.5">
+                {tab.label}
+                {tab.id === "updates" && updateAvailable ? (
+                  <span
+                    aria-hidden
+                    className="h-1.5 w-1.5 rounded-full bg-amber shadow-[0_0_0_2px_rgba(243,163,58,0.14)]"
+                  />
+                ) : null}
+              </span>
             </button>
           ))}
         </div>

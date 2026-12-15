@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Writes a release version into the three places Tauri and npm read.
+ * Writes a release version into the places Tauri, npm and Cargo read.
  *
  *   node scripts/set-version.mjs 1.0.1
  *
@@ -60,7 +60,28 @@ function patchCargoLock(file) {
   console.log(`${file} -> ${version}`);
 }
 
+function patchNpmLock(file) {
+  const path = resolve(root, file);
+  let text;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch {
+    return; // dependencies have not been installed yet
+  }
+  let next = text.replace(/^(\s*"version":\s*")[^"]+(")/m, `$1${version}$2`);
+  next = next.replace(
+    /("packages":\s*\{\s*"":\s*\{\s*"name":\s*"[^"]+",\s*"version":\s*")[^"]+(")/,
+    `$1${version}$2`,
+  );
+  if (next === text) {
+    throw new Error(`no root package version found in ${file}`);
+  }
+  writeFileSync(path, next);
+  console.log(`${file} -> ${version}`);
+}
+
 patchJson("package.json");
 patchJson("src-tauri/tauri.conf.json");
 patchCargo("src-tauri/Cargo.toml");
 patchCargoLock("src-tauri/Cargo.lock");
+patchNpmLock("package-lock.json");

@@ -15,7 +15,7 @@ import type {
 } from "@/lib/types";
 import { DEFAULT_KEYBINDS, DEFAULT_TEMPLATE } from "@/lib/types";
 
-export type SettingsTab = "keybinds" | "output" | "performance";
+export type SettingsTab = "keybinds" | "output" | "performance" | "updates";
 
 export interface PersistedSettings {
   output?: Partial<OutputSettings>;

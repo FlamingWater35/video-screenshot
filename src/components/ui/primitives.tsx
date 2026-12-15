@@ -8,12 +8,15 @@ export function cn(...values: Array<string | false | null | undefined>): string 
 interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   label: string;
   active?: boolean;
+  /** Small amber notification dot in the corner (e.g. an update is available). */
+  indicator?: boolean;
   size?: "sm" | "md";
 }
 
 export function IconButton({
   label,
   active,
+  indicator,
   size = "md",
   className,
   children,
@@ -25,10 +28,16 @@ export function IconButton({
       aria-label={label}
       title={label}
       data-active={active ? "true" : "false"}
-      className={cn("icon-btn no-drag", size === "sm" && "h-7 w-7", className)}
+      className={cn("icon-btn no-drag relative", size === "sm" && "h-7 w-7", className)}
       {...rest}
     >
       {children}
+      {indicator ? (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-amber shadow-[0_0_0_2px_var(--color-void)]"
+        />
+      ) : null}
     </button>
   );
 }

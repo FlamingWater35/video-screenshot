@@ -4,6 +4,7 @@ import AppShell from "./components/AppShell";
 import { useDragDrop } from "./hooks/useDragDrop";
 import { useHotkeys } from "./hooks/useHotkeys";
 import { usePlayerBridge } from "./hooks/usePlayerBridge";
+import { useUpdater } from "./hooks/useUpdater";
 import { savePersistedSettings } from "./lib/settings-storage";
 import {
   captureFrame,
@@ -49,6 +50,7 @@ export default function App() {
 
   usePlayerBridge();
   useDragDrop();
+  useUpdater();
   useSettingsPersistence();
 
   useHotkeys({

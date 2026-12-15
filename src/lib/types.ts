@@ -120,6 +120,7 @@ export type AppPlatform = "windows" | "linux" | "macos" | "unknown";
 
 export interface RuntimeInfo {
   platform: AppPlatform;
+  version: string;
   mpvVersion: string | null;
   vo: string | null;
   demo: boolean;
@@ -128,6 +129,30 @@ export interface RuntimeInfo {
   engineError?: string | null;
   /** True when NVIDIA + WebKitGTK demands the DMA-BUF workaround. */
   safeGraphicsRecommended: boolean;
+}
+
+export interface UpdateCheck {
+  currentVersion: string;
+  latestVersion: string;
+  available: boolean;
+  /** False when this build cannot replace itself (portable builds, .deb, etc.). */
+  selfUpdate: boolean;
+  releaseUrl: string;
+  releaseName: string | null;
+  assetName: string | null;
+  assetSize: number | null;
+}
+
+export interface UpdateProgress {
+  downloaded: number;
+  total: number | null;
+  percent: number | null;
+}
+
+export interface UpdateDownload {
+  version: string;
+  assetName: string;
+  size: number;
 }
 
 export interface KeybindAction {

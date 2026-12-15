@@ -7,11 +7,12 @@
 use std::sync::Arc;
 
 use tauri::ipc::Channel;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::error::AppError;
 use crate::ipc::{CaptureOptions, CaptureResult, EngineConfig, PlayerEvent, RuntimeInfo};
 use crate::state::AppState;
+use crate::updater::{UpdateCheck, UpdateDownload, UpdateProgress};
 
 #[tauri::command]
 pub fn get_runtime_info(state: State<'_, AppState>) -> RuntimeInfo {
@@ -136,5 +137,37 @@ pub fn apply_engine_config(
     engine.apply_config(&config)?;
     state.set_config(config);
     crate::platform::refresh_preview();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn updater_check(app: AppHandle) -> Result<UpdateCheck, AppError> {
+    let worker = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = worker.state::<crate::updater::UpdaterState>();
+        crate::updater::check(&worker, &state)
+    })
+    .await
+    .map_err(|error| AppError::Internal(format!("update check task failed: {error}")))?
+}
+
+#[tauri::command]
+pub async fn updater_download(
+    app: AppHandle,
+    channel: Channel<UpdateProgress>,
+) -> Result<UpdateDownload, AppError> {
+    let worker = app.clone();
+    tauri::async_runtime::spawn_blocking(move || crate::updater::download(&worker, &channel))
+        .await
+        .map_err(|error| AppError::Internal(format!("update download task failed: {error}")))?
+}
+
+#[tauri::command]
+pub async fn updater_apply(app: AppHandle) -> Result<(), AppError> {
+    let worker = app.clone();
+    tauri::async_runtime::spawn_blocking(move || crate::updater::apply(&worker))
+        .await
+        .map_err(|error| AppError::Internal(format!("update install task failed: {error}")))??;
+    app.exit(0);
     Ok(())
 }

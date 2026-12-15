@@ -3,6 +3,30 @@
 All notable changes to Video Screenshot are listed here. Versions follow
 [Semantic Versioning](https://semver.org/); the first release is `1.0.0`.
 
+## 1.2.0 — 2026-12-15
+
+### Added
+
+- In-app updates for installed Windows builds and Linux AppImages. The app
+  checks GitHub releases about a second after launch and every six hours,
+  shows an amber dot on the Settings icon when an update is available, and in
+  **Settings → Updates** offers **Update to vX.Y.Z** with a download progress
+  bar. After verifying the download against the release's `SHA256SUMS.txt`, it
+  asks for confirmation before installing and restarting. Portable builds,
+  `.deb` packages and portable tarballs show an **Open latest release** button
+  instead.
+- A new **Updates** tab in Settings with automatic and manual checks, version
+  information, download progress, restart confirmation, retryable errors and a
+  link to the release page.
+
+### Changed
+
+- Release notes now start with `Downloads` tables for Windows and Linux with
+  direct links to every artifact and `SHA256SUMS.txt`, followed by the
+  `Changes` commit list.
+- The Linux release build installs `libssl-dev` for the updater's HTTPS
+  client.
+
 ## 1.1.4 — 2026-12-15
 
 ### Added

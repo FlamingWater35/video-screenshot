@@ -1,12 +1,12 @@
 [package]
 name = "video-screenshot"
-version = "1.1.4"
+version = "1.2.0"
 description = "Frame-accurate video screenshot tool with libmpv"
 authors = ["Video Screenshot contributors"]
 edition = "2021"
 rust-version = "1.85"
 license = "MIT"
-repository = "https://github.com/example/video-screenshot"
+repository = "https://github.com/FlamingWater35/video-screenshot"
 
 [lib]
 name = "video_screenshot_lib"
@@ -20,8 +20,11 @@ capture-naming = { path = "crates/capture-naming" }
 libc = "0.2"
 libmpv2 = { version = "7", default-features = true, features = ["render"] }
 libmpv2-sys = "4"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "native-tls"] }
+semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
