@@ -229,11 +229,6 @@ checkout. On Linux install `libmpv-dev`, `libwebkit2gtk-4.1-dev`,
 Prefer to review the UI without native dependencies? `npm run dev` serves the
 same components in a browser with the demo transport.
 
-> **Synced or ACL-restricted folders:** if the native window cannot be created
-> from the project directory, run `npm run dev:windows`. It builds into
-> `%LOCALAPPDATA%\video-screenshot-target` and stages libmpv there, which avoids
-> the restriction without moving the repository.
-
 ### 🔨 Building a Release
 
 ```powershell
@@ -314,9 +309,6 @@ Collisions append `_1`, `_2`, … unless overwrite is enabled in the template.
 - **The app starts in Demo mode** &mdash; `libmpv-2.dll` is not next to the
   executable. Run `npm run libmpv:setup` (or reinstall) and reopen. The top bar
   shows a **Demo** badge whenever this happens.
-- **`npm run tauri:dev` cannot create the window from this folder** &mdash; use
-  `npm run dev:windows`; it builds outside the synced/ACL-restricted directory.
-  `C:\dev\video-screenshot` works as a plain local checkout too.
 - **`npm run doctor`** checks the libmpv staging, finds a debug binary and
   launches it for a few seconds, then prints a clear verdict.
 - **Capture fails or the toast says permission denied** &mdash; pick a writable

@@ -33,15 +33,11 @@ if (Test-Path $dll) {
 
 Section "Native app launch"
 $launchHint = "npm run tauri:dev"
-$exe = Join-Path $env:LOCALAPPDATA "video-screenshot-target\debug\video-screenshot.exe"
-if (-not (Test-Path $exe)) {
-  $exe = Join-Path $root "src-tauri\target\debug\video-screenshot.exe"
-}
+$exe = Join-Path $root "src-tauri\target\debug\video-screenshot.exe"
 if (-not (Test-Path $exe)) {
   Write-Host "No debug binary yet; run npm run tauri:dev or npm run rust:check first."
 } else {
   Write-Host "Binary:  $exe"
-  $launchHint = if ($exe -like "*video-screenshot-target*") { "npm run dev:windows" } else { "npm run tauri:dev" }
   $log = Join-Path $env:TEMP "video-screenshot-doctor.txt"
   $process = Start-Process -FilePath $exe -PassThru -RedirectStandardError $log -RedirectStandardOutput "$log.out"
   $finished = $process.WaitForExit(10000)

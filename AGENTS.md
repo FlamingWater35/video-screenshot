@@ -53,7 +53,6 @@ run inside an embedded `libmpv`; React only drives transport and settings.
 | --- | --- |
 | Dev server (browser demo) | `npm run dev` |
 | Desktop dev app | `npm run tauri:dev` |
-| Desktop dev app (external target dir) | `npm run dev:windows` |
 | Typecheck | `npm run typecheck` |
 | Unit tests (Vitest) | `npm test` |
 | Production frontend build | `npm run build` |
@@ -210,9 +209,6 @@ Manual smoke test for playback/capture changes:
 
 ## Platform notes
 
-- **Restricted workspaces:** if the dev app window cannot be created from a
-  synced or ACL-restricted folder, build outside it with
-  `npm run dev:windows` (`CARGO_TARGET_DIR` in `%LOCALAPPDATA%`).
 - **Windows:** the libmpv surface is a borderless top-level window pinned
   directly *behind* the transparent WebView2 app window, resized from Rust
   window events. It must not be a child of the WebView2 window (DWM
