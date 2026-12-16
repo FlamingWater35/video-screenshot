@@ -1,6 +1,6 @@
 [package]
 name = "video-screenshot"
-version = "1.3.0"
+version = "1.4.0"
 description = "Frame-accurate video screenshot tool with libmpv"
 authors = ["Video Screenshot contributors"]
 edition = "2021"

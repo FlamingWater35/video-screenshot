@@ -3,7 +3,7 @@
 All notable changes to Video Screenshot are listed here. Versions follow
 [Semantic Versioning](https://semver.org/); the first release is `1.0.0`.
 
-## Unreleased
+## 1.4.0 — 2026-12-16
 
 ### Added
 
