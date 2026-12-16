@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="#-pre-built-releases-recommended">
+  <a href="https://github.com/FlamingWater35/video-screenshot/releases/latest">
     <img src="https://img.shields.io/badge/Download-Latest%20Release-2ea44f?style=for-the-badge&logo=github" alt="Download Latest Release">
   </a>
 </p>
