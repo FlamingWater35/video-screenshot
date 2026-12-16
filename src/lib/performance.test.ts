@@ -5,8 +5,10 @@ import {
   cacheBudgetFor,
   debounceDelayMs,
   effectiveCacheProfile,
+  frameStepDeltaSeconds,
   normalizeCacheProfile,
   normalizeDebounceMode,
+  normalizeFrameStepMode,
   normalizeRenderPath,
 } from "./performance";
 
@@ -19,6 +21,9 @@ describe("performance preferences", () => {
     expect(normalizeCacheProfile("giant")).toBe("auto");
     expect(normalizeDebounceMode("smooth")).toBe("smooth");
     expect(normalizeDebounceMode("turbo")).toBe("auto");
+    expect(normalizeFrameStepMode("accurate")).toBe("accurate");
+    expect(normalizeFrameStepMode("fast")).toBe("fast");
+    expect(normalizeFrameStepMode("frame-by-frame")).toBe("auto");
   });
 
   it("picks a cache profile from installed memory", () => {
@@ -43,5 +48,16 @@ describe("performance preferences", () => {
     expect(debounceDelayMs("auto", 45)).toBe(12);
     expect(debounceDelayMs("auto", 120)).toBe(32);
     expect(debounceDelayMs("auto", 400)).toBe(64);
+  });
+
+  it("uses a relative backward seek only where the frame duration is reliable", () => {
+    const cfr = { fps: 25, isVfr: false };
+    const vfr = { fps: 25, isVfr: true };
+    expect(frameStepDeltaSeconds("auto", 1, cfr)).toBeNull();
+    expect(frameStepDeltaSeconds("auto", -1, cfr)).toBeCloseTo(-0.04);
+    expect(frameStepDeltaSeconds("auto", -1, vfr)).toBeNull();
+    expect(frameStepDeltaSeconds("fast", -1, vfr)).toBeCloseTo(-0.04);
+    expect(frameStepDeltaSeconds("accurate", -1, cfr)).toBeNull();
+    expect(frameStepDeltaSeconds("fast", -1, { fps: null, isVfr: false })).toBeNull();
   });
 });

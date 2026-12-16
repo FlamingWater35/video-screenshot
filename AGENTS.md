@@ -56,6 +56,12 @@ so a whole directory can be browsed without leaving the player.
    are read from the persisted settings file in Rust before the surface is
    created, so changing them applies on the next launch. Keep both copies of
    the policy and their tests in sync.
+   Frame stepping has its own Auto policy (`playback.frameStepMode`): forward
+   steps use mpv `frame-step`; backward steps use an exact relative seek by
+   `1/fps` on constant-frame-rate video and the exact `frame-back-step` on VFR.
+   Fast applies the relative seek to VFR too (nearest frame); Accurate always
+   uses mpv's step commands. Never make stepping keyframe-only or approximate
+   in Auto.
 
 ## Requirements
 
@@ -123,6 +129,9 @@ docs/screenshots/         README screenshots
 - Reuse `components/ui/primitives.tsx` for buttons, switches, sliders, fields.
 - Keep 60 Hz playback values out of broad subscriptions: leaf components that
   need `timePos` subscribe to it individually.
+- Frame steps are serialized. OS key-repeat is ignored while a step is in
+  flight (so holding an arrow advances at decoder pace without a backlog), and
+  any seek, jump, capture or file switch cancels queued steps.
 - Opening or switching a video sets `status: "loading"` with `loadingPath`;
   `VideoSurfaceArea` shows `LoadingStage` (never `EmptyStage`), and the top
   bar, transport dock and its controls render skeleton/busy states. Give any

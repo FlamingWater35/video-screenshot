@@ -1,4 +1,4 @@
-import type { CacheProfile, DebounceMode, RenderPath } from "./types";
+import type { CacheProfile, DebounceMode, FrameStepMode, RenderPath, VideoParams } from "./types";
 
 export interface PerformanceOption<T extends string> {
   value: T;
@@ -23,6 +23,12 @@ export const DEBOUNCE_MODE_OPTIONS: readonly PerformanceOption<DebounceMode>[] =
   { value: "instant", label: "Instant" },
   { value: "balanced", label: "Balanced" },
   { value: "smooth", label: "Smooth" },
+];
+
+export const FRAME_STEP_MODE_OPTIONS: readonly PerformanceOption<FrameStepMode>[] = [
+  { value: "auto", label: "Auto" },
+  { value: "fast", label: "Fast" },
+  { value: "accurate", label: "Accurate" },
 ];
 
 export type ExplicitCacheProfile = Exclude<CacheProfile, "auto">;
@@ -72,6 +78,10 @@ export function normalizeDebounceMode(value: unknown): DebounceMode {
   return value === "instant" || value === "balanced" || value === "smooth" ? value : "auto";
 }
 
+export function normalizeFrameStepMode(value: unknown): FrameStepMode {
+  return value === "fast" || value === "accurate" ? value : "auto";
+}
+
 /** Resolves an Auto cache profile from installed memory; mirrors the Rust policy. */
 export function effectiveCacheProfile(
   profile: CacheProfile,
@@ -115,4 +125,28 @@ export function debounceDelayMs(mode: DebounceMode, lastLatencyMs: number | null
       if (lastLatencyMs < 200) return 32;
       return 64;
   }
+}
+
+/**
+ * Returns the relative seek delta for a frame step, or null to use mpv's
+ * `frame-step` / `frame-back-step` command.
+ *
+ * Forward steps use mpv's native command because it is already fast and exact.
+ * For backward steps on long-GOP video, an exact relative seek by one frame
+ * duration is much faster than `frame-back-step` (which re-decodes from the
+ * keyframe through mpv's backward path). On CFR media it lands on the same
+ * frame; on VFR media the frame duration is only an estimate, so Auto keeps
+ * the exact `frame-back-step` there while Fast accepts the approximation.
+ */
+export function frameStepDeltaSeconds(
+  mode: FrameStepMode,
+  direction: 1 | -1,
+  video: Pick<VideoParams, "fps" | "isVfr"> | null,
+): number | null {
+  if (direction > 0) return null;
+  const fps = video?.fps ?? 0;
+  if (!(fps > 0)) return null;
+  if (mode === "accurate") return null;
+  if (mode === "auto" && video?.isVfr) return null;
+  return -1 / fps;
 }

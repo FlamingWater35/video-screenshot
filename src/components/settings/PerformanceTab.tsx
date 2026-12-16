@@ -7,6 +7,7 @@ import { displayCombo } from "@/lib/keycombo";
 import {
   CACHE_PROFILE_OPTIONS,
   DEBOUNCE_MODE_OPTIONS,
+  FRAME_STEP_MODE_OPTIONS,
   RENDER_PATH_OPTIONS,
   cacheBudgetFor,
   debounceDelayMs,
@@ -241,6 +242,25 @@ export default function PerformanceTab() {
             value={playback.seekLong}
             onChange={(seekLong) => updatePlayback({ seekLong })}
           />
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-[0.625rem] font-medium uppercase tracking-[0.14em] text-faint">
+              Frame stepping
+            </span>
+            <SegmentedControl
+              value={playback.frameStepMode}
+              options={[...FRAME_STEP_MODE_OPTIONS]}
+              onChange={(frameStepMode) => updatePlayback({ frameStepMode })}
+            />
+          </div>
+          <p className="text-[0.625rem] leading-relaxed text-muted">
+            Auto keeps exact mpv frame stepping for forward steps and uses a faster exact relative
+            seek for backward steps on constant-frame-rate video; VFR sources stay on the exact
+            frame-back-step. Fast uses that relative seek even on VFR (it lands on the nearest
+            frame, which may be off by one), while Accurate always uses mpv&rsquo;s step commands.
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[0.625rem] text-faint">

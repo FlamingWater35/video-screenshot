@@ -154,13 +154,21 @@ React (Zustand) ⇄ invoke() ⇄ Tauri commands ⇄ Arc<MpvEngine> ⇄ libmpv
   below 200 ms → 32 ms, otherwise 64 ms. Releasing the pointer or using a jump
   shortcut flushes the pending exact target immediately. The frame the user
   lands on is never a keyframe approximation.
-- **Frame step queue:** `frame-step` / `frame-back-step` commands return
-  quickly and coalesce if issued back-to-back, so the frontend serializes them
-  and waits for the observed `timePos` to change before issuing the next one.
-  The transport shows the pending count. Backward stepping across a long GOP
-  re-decodes from the previous keyframe; the back-buffer is sized by the cache
-  profile (64/128/256 MiB depending on RAM and settings) rather than a fixed
-  256 MiB.
+- **Frame step queue and Auto mode:** `frame-step` / `frame-back-step`
+  commands return quickly and coalesce if issued back-to-back, so the frontend
+  serializes them and waits for the observed `timePos` change (or seek cycle)
+  before issuing the next one. The transport shows the pending count, OS
+  key-repeat is ignored while a step is in flight, and any seek/jump/capture
+  cancels queued steps. Forward steps always use mpv `frame-step`. Backward
+  stepping across a long GOP is slow because mpv decodes from the previous
+  keyframe; Auto therefore uses an exact relative seek by `1/fps` on CFR video
+  and keeps exact `frame-back-step` on VFR. Local 4K HEVC measurements: five
+  backward `frame-back-step` calls took ~370–530 ms each; direct exact
+  relative seeks by one frame duration took ~60–160 ms and landed on 99.96,
+  99.92 and 99.88 at 25 fps. Fast applies the relative seek on VFR too (nearest
+  frame); Accurate always uses mpv's step commands. The back-buffer is sized by
+  the cache profile (64/128/256 MiB depending on RAM and settings) rather than
+  a fixed 256 MiB.
 - **Speed**: 0.25×–4× (validated to 0.1–8 in Rust).
 - **Subtitles**: internal track selection via `sid`, external files via
   `sub-add`, visibility via `sub-visibility`.
@@ -331,10 +339,10 @@ dark tile, amber viewfinder corners around a frame with a lens.
 - Performance: Windows render path (Auto / Direct3D 11 / OpenGL), hardware
   decoding, cache profile (Auto / Low / Balanced / Generous) with the resolved
   profile, RAM and budget shown, seek debounce (Auto / Instant / Balanced /
-  Smooth) with the current delay, short/long seek intervals, Linux-only safe
-  graphics note, and runtime info (mpv version, video output, RAM, CPU
-  threads, thumbnail concurrency). Render path changes apply at next launch;
-  the other engine settings apply live.
+  Smooth) with the current delay, frame stepping (Auto / Fast / Accurate),
+  short/long seek intervals, Linux-only safe graphics note, and runtime info
+  (mpv version, video output, RAM, CPU threads, thumbnail concurrency). Render
+  path changes apply at next launch; the other engine settings apply live.
 - Folder browser: the sidebar's sort key (name, modified, size, duration and
   direction) and layout (single column / two columns) persist in the same
   settings key under `folder`, normalized on load and restored to defaults by

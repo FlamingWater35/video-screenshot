@@ -20,6 +20,12 @@ All notable changes to Video Screenshot are listed here. Versions follow
   next launch; hardware decoding and cache changes apply live.
 - Frame-step commands are serialized and the transport shows the pending step
   count, so rapid backward/forward presses are no longer coalesced away.
+- **Frame stepping mode** (Auto / Fast / Accurate). Auto keeps exact forward
+  `frame-step` and uses a faster exact relative backward seek by one frame
+  duration on CFR video, falling back to exact `frame-back-step` on VFR. Fast
+  allows the relative seek on VFR (nearest frame); Accurate always uses mpv's
+  frame commands. Holding an arrow now ignores OS key-repeat while a step is
+  in flight, and seeks/jumps/captures cancel queued steps.
 
 ### Removed
 

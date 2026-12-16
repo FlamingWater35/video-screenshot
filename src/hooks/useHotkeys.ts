@@ -4,7 +4,7 @@ import { comboFromEvent, findActionForKeybind } from "@/lib/keycombo";
 import type { ActionId } from "@/lib/types";
 import { useSettingsStore } from "@/stores/settingsStore";
 
-export type HotkeyHandlers = Partial<Record<ActionId, () => void>>;
+export type HotkeyHandlers = Partial<Record<ActionId, (event: KeyboardEvent) => void>>;
 
 export function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -62,7 +62,7 @@ export function useHotkeys(handlers: HotkeyHandlers): void {
 
       event.preventDefault();
       event.stopPropagation();
-      handler();
+      handler(event);
     };
 
     window.addEventListener("keydown", onKeyDown, { capture: true });

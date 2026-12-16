@@ -57,8 +57,8 @@ export default function App() {
 
   useHotkeys({
     playPause: () => void togglePlayback(),
-    stepBack: () => void stepFrame(-1),
-    stepForward: () => void stepFrame(1),
+    stepBack: (event) => void stepFrame(-1, event.repeat),
+    stepForward: (event) => void stepFrame(1, event.repeat),
     seekShortBack: () => void nudge("back", "short"),
     seekShortForward: () => void nudge("forward", "short"),
     seekLongBack: () => void nudge("back", "long"),

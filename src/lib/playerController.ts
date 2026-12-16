@@ -1,6 +1,6 @@
 import * as bridge from "./bridge";
 import { firstVideoByName } from "./folder-browser";
-import { debounceDelayMs } from "./performance";
+import { debounceDelayMs, frameStepDeltaSeconds } from "./performance";
 import type { PlayerError } from "./types";
 import { folderActions, useFolderStore } from "@/stores/folderStore";
 import { playerActions, usePlayerStore } from "@/stores/playerStore";
@@ -25,6 +25,8 @@ let seekInFlight = false;
 let flushQueued = false;
 let stepQueue: StepTask[] = [];
 let stepRunning = false;
+let stepEpoch = 0;
+let activeStepWait: StepWait | null = null;
 const thumbnailQueue: string[] = [];
 const thumbnailQueued = new Set<string>();
 const thumbnailInFlight = new Set<string>();
@@ -79,6 +81,9 @@ function dispatchPendingSeek(): void {
 }
 
 function requestSeek(targetSeconds: number, exact: boolean, urgent: boolean): void {
+  // A seek or jump supersedes any queued frame steps; otherwise a long step
+  // backlog would keep landing after the user already navigated elsewhere.
+  resetStepQueue();
   const { duration } = usePlayerStore.getState();
   const target = Math.min(Math.max(0, targetSeconds), duration || targetSeconds);
   playerActions.setTimePos(target);
@@ -138,6 +143,9 @@ export function resetSeekScheduler(): void {
 }
 
 function resetStepQueue(): void {
+  stepEpoch += 1;
+  activeStepWait?.cancel();
+  activeStepWait = null;
   const tasks = stepQueue.splice(0);
   for (const task of tasks) task.resolve();
   playerActions.setStepPending(0);
@@ -320,26 +328,57 @@ export async function nudge(
   requestSeek(target, true, false);
 }
 
+interface StepWait {
+  promise: Promise<void>;
+  cancel: () => void;
+}
+
 async function pumpStepQueue(): Promise<void> {
   if (stepRunning) return;
   stepRunning = true;
+  const epoch = stepEpoch;
   try {
-    while (stepQueue.length > 0) {
+    while (stepQueue.length > 0 && epoch === stepEpoch) {
       const task = stepQueue[0];
       playerActions.setStepPending(stepQueue.length);
       const before = usePlayerStore.getState().timePos;
+      const completion = createStepWait(before, 4_000);
+      activeStepWait = completion;
       try {
-        await bridge.stepFrame(task.direction);
+        const { playback } = useSettingsStore.getState();
+        const delta = frameStepDeltaSeconds(
+          playback.frameStepMode,
+          task.direction,
+          usePlayerStore.getState().video,
+        );
+        if (delta !== null) {
+          // Relative seeking keeps playing if playback was active; stepping
+          // must always stop on the frame.
+          if (!usePlayerStore.getState().paused) await bridge.setPaused(true);
+          await bridge.seekRelative(delta);
+        } else {
+          await bridge.stepFrame(task.direction);
+        }
       } catch (error) {
+        completion.cancel();
+        if (activeStepWait === completion) activeStepWait = null;
         reportError(error);
         const dropped = stepQueue.splice(0);
         for (const pending of dropped) pending.resolve();
         break;
       }
+      if (epoch !== stepEpoch) {
+        completion.cancel();
+        if (activeStepWait === completion) activeStepWait = null;
+        break;
+      }
       // mpv's frame-step commands return quickly and coalesce when issued
-      // back-to-back, so wait for the observed position to move before issuing
-      // the next queued step. Every queued frame must land.
-      await waitForTimePosChange(before, 4_000);
+      // back-to-back; a relative seek reports a seek cycle. Wait for the
+      // observed position (or seek cycle) before issuing the next step so
+      // every queued frame lands instead of being merged away.
+      await completion.promise;
+      if (activeStepWait === completion) activeStepWait = null;
+      if (epoch !== stepEpoch) break;
       stepQueue.shift();
       task.resolve();
     }
@@ -350,26 +389,40 @@ async function pumpStepQueue(): Promise<void> {
   }
 }
 
-function waitForTimePosChange(previous: number, timeoutMs: number): Promise<void> {
-  if (usePlayerStore.getState().timePos !== previous) return Promise.resolve();
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      unsubscribe();
-      resolve();
-    };
-    const unsubscribe = usePlayerStore.subscribe((state) => {
-      if (state.timePos !== previous) finish();
-    });
-    const timer = setTimeout(finish, timeoutMs);
+function createStepWait(previous: number, timeoutMs: number): StepWait {
+  let settled = false;
+  let sawSeeking = false;
+  let resolvePromise: () => void = () => {};
+  const promise = new Promise<void>((resolve) => {
+    resolvePromise = resolve;
   });
+  let unsubscribe = (): void => {};
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const finish = (): void => {
+    if (settled) return;
+    settled = true;
+    if (timer !== null) clearTimeout(timer);
+    unsubscribe();
+    resolvePromise();
+  };
+  unsubscribe = usePlayerStore.subscribe((state) => {
+    if (state.timePos !== previous) {
+      finish();
+    } else if (state.seeking) {
+      sawSeeking = true;
+    } else if (sawSeeking) {
+      finish();
+    }
+  });
+  timer = setTimeout(finish, timeoutMs);
+  return { promise, cancel: finish };
 }
 
-export function stepFrame(direction: 1 | -1): Promise<void> {
+export function stepFrame(direction: 1 | -1, repeat = false): Promise<void> {
   if (!usePlayerStore.getState().media) return Promise.resolve();
+  // OS key-repeat should drive stepping at the decoder's pace, not build a
+  // backlog of dozens of queued frames while a slow backward decode runs.
+  if (repeat && (stepRunning || stepQueue.length > 0)) return Promise.resolve();
   return new Promise((resolve) => {
     stepQueue.push({ direction, resolve });
     playerActions.setStepPending(stepQueue.length);
@@ -423,6 +476,8 @@ export async function captureFrame(includeSubtitles: boolean): Promise<void> {
   const { media, capturing } = usePlayerStore.getState();
   if (!media || capturing) return;
 
+  // Capture the frame the user is looking at, not a frame from a stale step.
+  resetStepQueue();
   playerActions.setCapturing(true);
   try {
     await bridge.captureFrame(buildCaptureOptions(includeSubtitles));
