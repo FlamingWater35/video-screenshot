@@ -1,41 +1,146 @@
 import * as bridge from "./bridge";
 import { firstVideoByName } from "./folder-browser";
+import { debounceDelayMs } from "./performance";
 import type { PlayerError } from "./types";
 import { folderActions, useFolderStore } from "@/stores/folderStore";
 import { playerActions, usePlayerStore } from "@/stores/playerStore";
 import { buildCaptureOptions, useSettingsStore } from "@/stores/settingsStore";
 import { useUiStore } from "@/stores/uiStore";
 
-let exactTimer: number | null = null;
-let pendingExact: number | null = null;
+interface PendingSeek {
+  target: number;
+  exact: boolean;
+}
+
+interface StepTask {
+  direction: 1 | -1;
+  resolve: () => void;
+}
+
 let seekRequestedAt: number | null = null;
-const THUMBNAIL_CONCURRENCY = 2;
+let pendingSeek: PendingSeek | null = null;
+let seekTimer: ReturnType<typeof setTimeout> | null = null;
+let seekSafetyTimer: ReturnType<typeof setTimeout> | null = null;
+let seekInFlight = false;
+let flushQueued = false;
+let stepQueue: StepTask[] = [];
+let stepRunning = false;
 const thumbnailQueue: string[] = [];
 const thumbnailQueued = new Set<string>();
 const thumbnailInFlight = new Set<string>();
 
 /**
- * Marks the moment a seek was sent to the engine. `usePlayerBridge` consumes it
- * when the engine reports `seeking: false`, which measures request→completion
- * latency. Scrubbing resets the mark on every move, so a long drag is not
- * mistaken for one slow decode.
+ * Seeks are always exact: keyframe-only previews skipped whole GOPs and jumped
+ * the picture away from the requested time. To stay fast without skipping
+ * frames, only one seek is in flight at a time; newer targets replace the
+ * pending one, and the first seek of a burst waits for the debounce window
+ * selected by the input mode (Auto follows measured latency).
  */
-function markSeekRequest(): void {
+function finishInFlightSeek(): void {
+  if (!seekInFlight) return;
+  seekInFlight = false;
+  if (seekSafetyTimer !== null) {
+    clearTimeout(seekSafetyTimer);
+    seekSafetyTimer = null;
+  }
+  if (pendingSeek !== null && seekTimer === null) scheduleSeekFlush();
+}
+
+function scheduleSeekFlush(): void {
+  if (flushQueued) return;
+  flushQueued = true;
+  queueMicrotask(() => {
+    flushQueued = false;
+    if (!seekInFlight && pendingSeek !== null && seekTimer === null) dispatchPendingSeek();
+  });
+}
+
+function dispatchPendingSeek(): void {
+  if (seekInFlight || pendingSeek === null) return;
+  const next = pendingSeek;
+  pendingSeek = null;
+  if (seekTimer !== null) {
+    clearTimeout(seekTimer);
+    seekTimer = null;
+  }
+  seekInFlight = true;
   seekRequestedAt = performance.now();
+  seekSafetyTimer = setTimeout(() => {
+    seekSafetyTimer = null;
+    seekRequestedAt = null;
+    finishInFlightSeek();
+  }, 5_000);
+
+  const request = next.exact ? bridge.seekExact(next.target) : bridge.seekScrub(next.target);
+  void request.catch((error) => {
+    reportError(error);
+    finishInFlightSeek();
+  });
 }
 
-/** Clears the request mark without producing a sample (e.g. when media changes). */
-export function resetSeekLatency(): void {
-  seekRequestedAt = null;
+function requestSeek(targetSeconds: number, exact: boolean, urgent: boolean): void {
+  const { duration } = usePlayerStore.getState();
+  const target = Math.min(Math.max(0, targetSeconds), duration || targetSeconds);
+  playerActions.setTimePos(target);
+  pendingSeek = { target, exact };
+
+  if (urgent) {
+    if (seekTimer !== null) {
+      clearTimeout(seekTimer);
+      seekTimer = null;
+    }
+    if (!seekInFlight) dispatchPendingSeek();
+    return;
+  }
+  if (seekInFlight || seekTimer !== null) return;
+
+  const { playback } = useSettingsStore.getState();
+  const delay = debounceDelayMs(playback.debounceMode, usePlayerStore.getState().seekLatencyMs);
+  if (delay <= 0) {
+    dispatchPendingSeek();
+    return;
+  }
+  seekTimer = setTimeout(() => {
+    seekTimer = null;
+    dispatchPendingSeek();
+  }, delay);
 }
 
-/** Request→completion latency in milliseconds, or null when no fresh seek is pending. */
-export function takeSeekLatency(now = performance.now()): number | null {
+/**
+ * Called by `usePlayerBridge` when mpv reports `seeking: false`. Returns the
+ * request→completion latency and releases the next pending target.
+ */
+export function completeSeek(now = performance.now()): number | null {
   const started = seekRequestedAt;
   seekRequestedAt = null;
-  if (started === null) return null;
-  const latency = now - started;
-  return Number.isFinite(latency) && latency >= 0 && latency <= 10_000 ? latency : null;
+  let latency: number | null = null;
+  if (started !== null) {
+    const value = now - started;
+    if (Number.isFinite(value) && value >= 0 && value <= 10_000) latency = value;
+  }
+  finishInFlightSeek();
+  return latency;
+}
+
+/** Drops queued seeks/timers (media changed or the file is being replaced). */
+export function resetSeekScheduler(): void {
+  if (seekTimer !== null) {
+    clearTimeout(seekTimer);
+    seekTimer = null;
+  }
+  if (seekSafetyTimer !== null) {
+    clearTimeout(seekSafetyTimer);
+    seekSafetyTimer = null;
+  }
+  pendingSeek = null;
+  seekInFlight = false;
+  seekRequestedAt = null;
+}
+
+function resetStepQueue(): void {
+  const tasks = stepQueue.splice(0);
+  for (const task of tasks) task.resolve();
+  playerActions.setStepPending(0);
 }
 
 export function describeError(error: unknown): PlayerError {
@@ -63,6 +168,8 @@ function reportError(error: unknown): void {
 }
 
 export async function openPath(path: string): Promise<void> {
+  resetSeekScheduler();
+  resetStepQueue();
   playerActions.setLoading(path);
   try {
     await bridge.openMedia(path);
@@ -131,7 +238,8 @@ function resetThumbnailQueue(): void {
 }
 
 function pumpThumbnailQueue(): void {
-  while (thumbnailInFlight.size < THUMBNAIL_CONCURRENCY && thumbnailQueue.length > 0) {
+  const limit = Math.max(1, useSettingsStore.getState().runtime?.thumbnailConcurrency ?? 2);
+  while (thumbnailInFlight.size < limit && thumbnailQueue.length > 0) {
     const path = thumbnailQueue.shift();
     if (!path) break;
     thumbnailQueued.delete(path);
@@ -154,7 +262,7 @@ function pumpThumbnailQueue(): void {
   }
 }
 
-/** Queues a thumbnail request (at most two mpv probes run at once). */
+/** Queues a thumbnail request (the runtime-detected number of probes run at once). */
 export function requestThumbnail(path: string): void {
   const state = useFolderStore.getState();
   if (!state.entries.some((entry) => entry.path === path)) return;
@@ -191,16 +299,9 @@ export async function togglePlayback(): Promise<void> {
 }
 
 export async function seekTo(seconds: number, exact = true): Promise<void> {
-  const { duration } = usePlayerStore.getState();
-  const target = Math.min(Math.max(0, seconds), duration || seconds);
-  playerActions.setTimePos(target);
-  markSeekRequest();
-  try {
-    if (exact) await bridge.seekExact(target);
-    else await bridge.seekScrub(target);
-  } catch (error) {
-    reportError(error);
-  }
+  // Timeline drag moves are coalesced; releasing the pointer (exact) flushes
+  // the final target immediately. Both paths stay exact.
+  requestSeek(seconds, exact, exact);
 }
 
 export async function nudge(
@@ -214,36 +315,66 @@ export async function nudge(
   const delta = direction === "forward" ? amount : -amount;
   const target = Math.min(Math.max(0, timePos + delta), duration || timePos + Math.abs(delta));
 
-  // Show the destination immediately, land on a keyframe at once, and refine
-  // to the exact frame once the key repeat stops. Rapid holds therefore never
-  // queue a pile of exact decodes.
-  playerActions.setTimePos(target);
-  pendingExact = target;
-  if (exactTimer !== null) window.clearTimeout(exactTimer);
-  exactTimer = window.setTimeout(() => {
-    exactTimer = null;
-    if (pendingExact === null) return;
-    const value = pendingExact;
-    pendingExact = null;
-    markSeekRequest();
-    void bridge.seekExact(value).catch(reportError);
-  }, 140);
+  // No keyframe shortcut: every landed target is the exact frame. Debouncing
+  // plus the one-in-flight rule keeps key repeats from queuing stale decodes.
+  requestSeek(target, true, false);
+}
 
-  markSeekRequest();
+async function pumpStepQueue(): Promise<void> {
+  if (stepRunning) return;
+  stepRunning = true;
   try {
-    await bridge.seekScrub(target);
-  } catch (error) {
-    reportError(error);
+    while (stepQueue.length > 0) {
+      const task = stepQueue[0];
+      playerActions.setStepPending(stepQueue.length);
+      const before = usePlayerStore.getState().timePos;
+      try {
+        await bridge.stepFrame(task.direction);
+      } catch (error) {
+        reportError(error);
+        const dropped = stepQueue.splice(0);
+        for (const pending of dropped) pending.resolve();
+        break;
+      }
+      // mpv's frame-step commands return quickly and coalesce when issued
+      // back-to-back, so wait for the observed position to move before issuing
+      // the next queued step. Every queued frame must land.
+      await waitForTimePosChange(before, 4_000);
+      stepQueue.shift();
+      task.resolve();
+    }
+  } finally {
+    stepRunning = false;
+    playerActions.setStepPending(stepQueue.length);
+    if (stepQueue.length > 0) void pumpStepQueue();
   }
 }
 
-export async function stepFrame(direction: 1 | -1): Promise<void> {
-  if (!usePlayerStore.getState().media) return;
-  try {
-    await bridge.stepFrame(direction);
-  } catch (error) {
-    reportError(error);
-  }
+function waitForTimePosChange(previous: number, timeoutMs: number): Promise<void> {
+  if (usePlayerStore.getState().timePos !== previous) return Promise.resolve();
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      unsubscribe();
+      resolve();
+    };
+    const unsubscribe = usePlayerStore.subscribe((state) => {
+      if (state.timePos !== previous) finish();
+    });
+    const timer = setTimeout(finish, timeoutMs);
+  });
+}
+
+export function stepFrame(direction: 1 | -1): Promise<void> {
+  if (!usePlayerStore.getState().media) return Promise.resolve();
+  return new Promise((resolve) => {
+    stepQueue.push({ direction, resolve });
+    playerActions.setStepPending(stepQueue.length);
+    void pumpStepQueue();
+  });
 }
 
 export async function changeSpeed(speed: number): Promise<void> {

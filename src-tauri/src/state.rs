@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
+use crate::engine::performance;
 use crate::engine::MpvEngine;
 use crate::error::AppError;
 use crate::ipc::{EngineConfig, RuntimeInfo};
@@ -60,6 +61,10 @@ impl AppState {
 
     pub fn runtime_info(&self) -> RuntimeInfo {
         let engine = self.engine.as_ref();
+        let total_memory = performance::total_memory_bytes();
+        let logical_cpus = performance::logical_cpus();
+        let thumbnail_concurrency =
+            performance::thumbnail_concurrency(logical_cpus, total_memory) as u32;
 
         RuntimeInfo {
             platform: platform_name(),
@@ -70,6 +75,9 @@ impl AppState {
             default_output_dir: self.default_output_dir.display().to_string(),
             safe_graphics_recommended: self.safe_graphics_recommended,
             engine_error: self.engine_error.clone(),
+            total_memory_mb: total_memory.map(|bytes| bytes / (1024 * 1024)),
+            logical_cpus: logical_cpus as u32,
+            thumbnail_concurrency,
         }
     }
 }

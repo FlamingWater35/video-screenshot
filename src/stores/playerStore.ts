@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-import type { MediaInfo, PlayerError, PreviewPercent, TrackInfo, VideoParams } from "@/lib/types";
+import type { MediaInfo, PlayerError, TrackInfo, VideoParams } from "@/lib/types";
 
 export type PlayerStatus = "idle" | "loading" | "ready" | "error";
 
@@ -19,8 +19,8 @@ interface PlayerStore {
   subtitleVisible: boolean;
   /** Path of the video being opened, while status is "loading". */
   loadingPath: string | null;
-  /** Percentage currently selected by the auto preview monitor. */
-  autoPreviewPercent: PreviewPercent;
+  /** Frame-step commands accepted by the queue but not yet landed. */
+  stepPending: number;
   /** Last measured request→completion seek latency, for the settings panel. */
   seekLatencyMs: number | null;
 }
@@ -39,7 +39,7 @@ const initial: PlayerStore = {
   capturing: false,
   subtitleVisible: true,
   loadingPath: null,
-  autoPreviewPercent: 100,
+  stepPending: 0,
   seekLatencyMs: null,
 };
 
@@ -57,6 +57,7 @@ export const playerActions = {
       loadingPath: path,
       paused: true,
       seeking: false,
+      stepPending: 0,
     });
   },
 
@@ -74,6 +75,7 @@ export const playerActions = {
       timePos: 0,
       capturing: false,
       loadingPath: null,
+      stepPending: 0,
     });
   },
 
@@ -114,8 +116,8 @@ export const playerActions = {
     usePlayerStore.setState({ subtitleVisible });
   },
 
-  setAutoPreviewPercent(autoPreviewPercent: PreviewPercent): void {
-    usePlayerStore.setState({ autoPreviewPercent });
+  setStepPending(stepPending: number): void {
+    usePlayerStore.setState({ stepPending });
   },
 
   setSeekLatency(seekLatencyMs: number | null): void {

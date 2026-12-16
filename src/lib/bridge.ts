@@ -17,6 +17,7 @@ import {
   demoFolderVideos,
   demoThumbnail,
 } from "./demo-engine";
+import { thumbnailConcurrencyFor } from "./performance";
 import type {
   AppPlatform,
   CaptureOptions,
@@ -60,6 +61,9 @@ export async function getRuntimeInfo(): Promise<RuntimeInfo> {
       : navigator.userAgent.includes("Mac")
         ? "macos"
         : "windows";
+    const logicalCpus = navigator.hardwareConcurrency || 4;
+    const deviceMemory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+    const totalMemoryMb = typeof deviceMemory === "number" ? deviceMemory * 1024 : null;
     return {
       platform,
       version: "demo",
@@ -71,6 +75,9 @@ export async function getRuntimeInfo(): Promise<RuntimeInfo> {
           ? "C:/Users/You/Pictures/VideoScreenshot"
           : "~/Pictures/VideoScreenshot",
       safeGraphicsRecommended: false,
+      totalMemoryMb,
+      logicalCpus,
+      thumbnailConcurrency: thumbnailConcurrencyFor(logicalCpus, totalMemoryMb),
     };
   }
 

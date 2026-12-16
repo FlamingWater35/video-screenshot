@@ -103,9 +103,12 @@ export type PlayerEvent =
   | { event: "error"; data: PlayerError };
 
 export type OutputFormat = "png" | "jpg";
-/** Preview render mode: auto adapts, the numbers are percentages of the viewport. */
-export type PreviewScale = "auto" | "100" | "80" | "60";
-export type PreviewPercent = 100 | 80 | 60;
+/** Native render surface: Auto prefers D3D11 on Windows and falls back to OpenGL. */
+export type RenderPath = "auto" | "d3d11" | "opengl";
+/** Demuxer cache size; Auto scales with installed memory. */
+export type CacheProfile = "auto" | "minimal" | "balanced" | "generous";
+/** How quickly rapid seeks are coalesced before each exact decode; Auto uses measured latency. */
+export type DebounceMode = "auto" | "instant" | "balanced" | "smooth";
 
 export interface OutputSettings {
   directory: string;
@@ -121,8 +124,10 @@ export interface OutputSettings {
 }
 
 export interface PlaybackSettings {
-  previewScale: PreviewScale;
   hwdec: boolean;
+  renderPath: RenderPath;
+  cacheProfile: CacheProfile;
+  debounceMode: DebounceMode;
   seekShort: number;
   seekLong: number;
   safeGraphics: boolean;
@@ -141,10 +146,9 @@ export interface CaptureOptions {
 }
 
 export interface EngineConfig {
-  previewScale: PreviewScale;
-  /** Effective percentage chosen by the auto monitor; explicit modes ignore it. */
-  previewPercent: PreviewPercent;
   hwdec: boolean;
+  renderPath: RenderPath;
+  cacheProfile: CacheProfile;
 }
 
 export type AppPlatform = "windows" | "linux" | "macos" | "unknown";
@@ -160,6 +164,11 @@ export interface RuntimeInfo {
   engineError?: string | null;
   /** True when NVIDIA + WebKitGTK demands the DMA-BUF workaround. */
   safeGraphicsRecommended: boolean;
+  /** Installed physical memory in MiB, when known. */
+  totalMemoryMb: number | null;
+  logicalCpus: number;
+  /** Automatic number of concurrent folder-thumbnail probes. */
+  thumbnailConcurrency: number;
 }
 
 export interface UpdateCheck {

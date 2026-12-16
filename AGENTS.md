@@ -14,12 +14,12 @@ so a whole directory can be browsed without leaving the player.
 
 ## Non-negotiable product rules
 
-1. **What you see is what you save.** A capture uses the exact paused frame and
-   the decoded frame at source resolution, not the viewport. Never downscale
-   with `vf`/`scale` filters: preview scaling is applied at render time by
-   rendering libmpv into an offscreen FBO sized to a percentage of the video
-   viewport (`engine/preview.rs`, `platform/gl_stage.rs`), then blitting it up
-   to fill the viewport. `screenshot-to-file` still sees the native frame.
+1. **What you see is what you save.** A capture uses the exact paused frame
+   decoded at source resolution, not the viewport. Never downscale with
+   `vf`/`scale` filters; the preview is rendered at the viewport size (D3D11
+   `vo=gpu`+`wid` on Windows, WGL/GTK render context on the OpenGL paths).
+   `screenshot-to-file` always sees the native frame. Do not reintroduce
+   preview scaling/FBOs: that setting was intentionally removed.
 2. **Atomic writes.** Capture to a temporary file in the destination directory,
    verify it is complete, then rename. Never leave a partial PNG behind.
 3. **The IPC contract is shared.** `src/lib/types.ts`, `src-tauri/src/ipc.rs`,
@@ -45,6 +45,17 @@ so a whole directory can be browsed without leaving the player.
    the first video by filename (A–Z) when at least one video exists; the chosen
    sort only changes the sidebar order. Sort, layout and thumbnails never
    change the playback engine or the captured frame.
+9. **Performance is automatic by default, accuracy is not negotiable.**
+   Every seek (including scrubbing) is `absolute+exact`; never add
+   keyframe-only preview seeks. `engine/performance.rs` owns the auto policies
+   and mirrors them in `src/lib/performance.ts`: Windows Auto prefers D3D11
+   with WGL as fallback; cache profile follows installed RAM (≤8 GiB Low,
+   ≤16 GiB Balanced, otherwise Generous; 64/128/256 MiB budgets); thumbnail
+   probes use one worker on low-end machines and two otherwise; Auto seek
+   debounce follows the last measured latency. Render path and cache profile
+   are read from the persisted settings file in Rust before the surface is
+   created, so changing them applies on the next launch. Keep both copies of
+   the policy and their tests in sync.
 
 ## Requirements
 
@@ -146,7 +157,8 @@ docs/screenshots/         README screenshots
   metadata in the app cache directory's `thumbnails` folder. Never use the main
   engine for
   thumbnails: it would interrupt playback and the paused capture frame.
-- The frontend queue runs at most two probes at once. Keep thumbnail data URLs
+- The frontend queue runs at most the runtime's `thumbnailConcurrency` probes
+  at once (one on low-end machines, otherwise two). Keep thumbnail data URLs
   out of persisted settings; only `folderBrowser.sort` and
   `folderBrowser.layout` are saved.
 - `FolderThumbnail` requests on visibility via `IntersectionObserver`.
@@ -232,8 +244,9 @@ Manual smoke test for playback/capture changes:
    forward/backward across a GOP.
 3. Capture with `s` and `S`; verify the preview frame and the saved file match,
    including ASS styling/PGS bitmaps, and that collision suffixes appear.
-4. Switch preview scale; capture again and confirm the saved image is still
-   native resolution.
+4. Switch **Render path** / **Cache profile** / seek debounce, restart the app,
+   and confirm the runtime row, surface and capture still work; the saved image
+   must remain native resolution.
 5. Toggle subtitles/audio tracks, load an external subtitle, restart the app and
    confirm settings persist.
 6. Open **Settings → Updates** and run **Check for updates**; a release with a
@@ -252,15 +265,19 @@ Manual smoke test for playback/capture changes:
   directly *behind* the transparent WebView2 app window, resized from Rust
   window events. It must not be a child of the WebView2 window (DWM
   blur-behind drops child content) and must not be positioned by JS polling.
-  The preferred path is a WGL render context (`vo=libmpv`, `screenshot-sw=no`,
-  preview FBO in `platform/gl_stage.rs`); the `vo=gpu` + `wid` STATIC-window
-  path is the fallback when OpenGL is unavailable.
+  **Auto prefers D3D11:** a `vo=gpu` + `wid` STATIC-window path
+  (`gpu-api=d3d11`, `screenshot-sw=yes`); if the surface handle cannot be
+  attached it falls back to a WGL render context
+  (`vo=libmpv`, `screenshot-sw=no`) which renders directly at the viewport
+  size. There is no preview FBO or preview-scale percentage. Explicit
+  `renderPath` values are honored (`d3d11` or `opengl`), and a failed explicit
+  path also falls back so the window is never left blank.
 - **Linux:** the app builds and its GTK UI runs (verified in WSLg/Xvfb), but
   the `GtkOverlay` + `GtkGLArea` video surface is opt-in via
   `VIDEO_SCREENSHOT_LINUX_OVERLAY=1` and has not worked under software GL;
-  it still needs a physical X11/Wayland session. The overlay uses the same
-  offscreen preview FBO when GL blit functions are available. Keep changes
-  conservative and note validation status in PRs.
+  it still needs a physical X11/Wayland session. The overlay renders directly
+  at the GL area's physical size (no preview FBO). Keep changes conservative
+  and note validation status in PRs.
 - **Locale:** `LC_NUMERIC` must be `C` before `mpv_create()`. GTK resets the
   locale, so `force_c_locale()` runs after GTK initialisation.
 - **NVIDIA + WebKitGTK:** the app sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` when a

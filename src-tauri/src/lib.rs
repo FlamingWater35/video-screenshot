@@ -70,7 +70,7 @@ pub fn run() {
         ])
         .setup(move |app| {
             updater::cleanup_temp();
-            let config = EngineConfig::default();
+            let config = startup_engine_config(app.handle());
 
             let engine = match MpvEngine::new(&config) {
                 Ok(engine) => {
@@ -119,6 +119,19 @@ pub fn run() {
             }
             _ => {}
         });
+}
+
+/// Reads the two performance fields that must be known before the native
+/// surface is created. The frontend still owns and saves the full settings
+/// schema; this only avoids a restart being needed for the cache choices.
+fn startup_engine_config(app: &tauri::AppHandle) -> EngineConfig {
+    let mut config = EngineConfig::default();
+    if let Ok(dir) = app.path().app_config_dir() {
+        if let Ok(text) = std::fs::read_to_string(dir.join("settings.json")) {
+            crate::engine::performance::apply_persisted_settings(&mut config, &text);
+        }
+    }
+    config
 }
 
 fn init_tracing() {

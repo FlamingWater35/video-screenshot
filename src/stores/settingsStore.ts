@@ -6,7 +6,11 @@ import {
   normalizeFolderSort,
 } from "@/lib/folder-browser";
 import { normalizeCombo } from "@/lib/keycombo";
-import { normalizePreviewScale } from "@/lib/preview-scale";
+import {
+  normalizeCacheProfile,
+  normalizeDebounceMode,
+  normalizeRenderPath,
+} from "@/lib/performance";
 import type {
   ActionId,
   AppPlatform,
@@ -18,7 +22,6 @@ import type {
   OutputFormat,
   OutputSettings,
   PlaybackSettings,
-  PreviewScale,
   RuntimeInfo,
 } from "@/lib/types";
 import { DEFAULT_KEYBINDS, DEFAULT_TEMPLATE } from "@/lib/types";
@@ -50,7 +53,6 @@ interface SettingsStore {
   updateOutput: (patch: Partial<OutputSettings>) => void;
   updatePlayback: (patch: Partial<PlaybackSettings>) => void;
   setFormat: (format: OutputFormat) => void;
-  setPreviewScale: (scale: PreviewScale) => void;
   setFolderSort: (sort: FolderSort) => void;
   setFolderLayout: (layout: FolderLayout) => void;
   setDrawerOpen: (open: boolean) => void;
@@ -76,8 +78,10 @@ const defaultOutput = (directory: string): OutputSettings => ({
 });
 
 const defaultPlayback: PlaybackSettings = {
-  previewScale: "auto",
   hwdec: true,
+  renderPath: "auto",
+  cacheProfile: "auto",
+  debounceMode: "auto",
   seekShort: 5,
   seekLong: 30,
   safeGraphics: false,
@@ -108,6 +112,7 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
 
   hydrate: (runtime, persisted) => {
     const directory = persisted?.output?.directory?.trim() || runtime.defaultOutputDir;
+    const persistedPlayback = persisted?.playback;
     set({
       hydrated: true,
       demoMode: runtime.demo,
@@ -115,9 +120,13 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
       runtime,
       output: { ...defaultOutput(directory), ...persisted?.output, directory },
       playback: {
-        ...defaultPlayback,
-        ...persisted?.playback,
-        previewScale: normalizePreviewScale(persisted?.playback?.previewScale),
+        hwdec: persistedPlayback?.hwdec ?? defaultPlayback.hwdec,
+        renderPath: normalizeRenderPath(persistedPlayback?.renderPath),
+        cacheProfile: normalizeCacheProfile(persistedPlayback?.cacheProfile),
+        debounceMode: normalizeDebounceMode(persistedPlayback?.debounceMode),
+        seekShort: persistedPlayback?.seekShort ?? defaultPlayback.seekShort,
+        seekLong: persistedPlayback?.seekLong ?? defaultPlayback.seekLong,
+        safeGraphics: persistedPlayback?.safeGraphics ?? defaultPlayback.safeGraphics,
       },
       keybinds: mergeKeybinds(persisted?.keybinds),
       folderBrowser: {
@@ -132,8 +141,6 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
   updateOutput: (patch) => set((state) => ({ output: { ...state.output, ...patch } })),
   updatePlayback: (patch) => set((state) => ({ playback: { ...state.playback, ...patch } })),
   setFormat: (format) => set((state) => ({ output: { ...state.output, format } })),
-  setPreviewScale: (previewScale) =>
-    set((state) => ({ playback: { ...state.playback, previewScale } })),
   setFolderSort: (sort) => set((state) => ({ folderBrowser: { ...state.folderBrowser, sort } })),
   setFolderLayout: (layout) =>
     set((state) => ({ folderBrowser: { ...state.folderBrowser, layout } })),

@@ -19,6 +19,4 @@ pub fn set_bounds(
     Ok(())
 }
 
-pub fn refresh_preview() {}
-
 pub fn teardown() {}

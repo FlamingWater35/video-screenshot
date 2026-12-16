@@ -12,7 +12,6 @@
 
 use std::cell::RefCell;
 use std::ffi::{c_char, c_void, CString};
-use std::sync::atomic::Ordering;
 use std::sync::OnceLock;
 
 use gtk::prelude::*;
@@ -23,12 +22,10 @@ use webkit2gtk::WebViewExt;
 
 use crate::engine::MpvEngine;
 use crate::error::AppError;
-use crate::platform::gl_stage::GlStage;
 
 thread_local! {
     static AREA: RefCell<Option<gtk::GLArea>> = const { RefCell::new(None) };
     static RENDER: RefCell<Option<RenderContext<'static>>> = const { RefCell::new(None) };
-    static STAGE: RefCell<Option<GlStage>> = const { RefCell::new(None) };
 }
 
 /// Returns whether the NVIDIA/WebKitGTK DMA-BUF workaround is recommended.
@@ -91,7 +88,6 @@ pub fn attach(app: &AppHandle, engine: &MpvEngine) -> Result<(), AppError> {
     webview.show();
 
     let mpv = engine.mpv_static();
-    let percent = engine.preview_percent();
     AREA.with(|slot| *slot.borrow_mut() = Some(area.clone()));
 
     area.connect_realize(move |area| {
@@ -111,40 +107,12 @@ pub fn attach(app: &AppHandle, engine: &MpvEngine) -> Result<(), AppError> {
         let scale = area.scale_factor().max(1);
         let width = (area.allocated_width() * scale).max(1);
         let height = (area.allocated_height() * scale).max(1);
-        let percent = percent.load(Ordering::Relaxed);
-        let loader = gl_proc;
-        STAGE.with(|stage_slot| {
-            let mut stage_guard = stage_slot.borrow_mut();
-            if stage_guard.is_none() {
-                *stage_guard = GlStage::new(&loader);
-                if stage_guard.is_none() {
-                    tracing::warn!(
-                        "OpenGL framebuffer functions unavailable; preview renders at full size"
-                    );
+        RENDER.with(|slot| {
+            if let Some(context) = slot.borrow().as_ref() {
+                let _ = context.update();
+                if let Err(error) = context.render::<()>(0, width, height, true) {
+                    tracing::debug!("OpenGL render failed: {error}");
                 }
-            }
-            let rendered = match stage_guard.as_mut() {
-                Some(stage) => RENDER.with(|slot| {
-                    let context_slot = slot.borrow();
-                    let Some(context) = context_slot.as_ref() else {
-                        return false;
-                    };
-                    match stage.render(context, width, height, percent) {
-                        Ok(()) => true,
-                        Err(error) => {
-                            tracing::debug!("preview render failed: {error}");
-                            false
-                        }
-                    }
-                }),
-                None => false,
-            };
-            if !rendered {
-                RENDER.with(|slot| {
-                    if let Some(context) = slot.borrow().as_ref() {
-                        let _ = context.render::<()>(0, width, height, true);
-                    }
-                });
             }
         });
         gtk::glib::Propagation::Stop
@@ -175,10 +143,6 @@ fn build_render_context(mpv: &'static Mpv) -> Result<(), AppError> {
 
     RENDER.with(|slot| *slot.borrow_mut() = Some(context));
     Ok(())
-}
-
-fn gl_proc(name: &str) -> *const c_void {
-    load_proc_address(&(), name) as *const c_void
 }
 
 fn load_proc_address(_ctx: &(), name: &str) -> *mut c_void {
@@ -268,18 +232,6 @@ pub fn set_bounds(
     _height: f64,
 ) -> Result<(), AppError> {
     Ok(())
-}
-
-/// Queues a redraw on the GTK main thread, e.g. after the preview percentage
-/// changed while the player is paused.
-pub fn refresh_preview() {
-    glib::MainContext::default().invoke(|| {
-        AREA.with(|slot| {
-            if let Some(area) = slot.borrow().as_ref() {
-                area.queue_render();
-            }
-        });
-    });
 }
 
 /// The GTK overlay is owned by the window and cleaned up with it.

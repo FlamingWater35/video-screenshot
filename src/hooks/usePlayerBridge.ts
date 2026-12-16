@@ -1,10 +1,9 @@
 import { useEffect, useRef } from "react";
 
 import * as bridge from "@/lib/bridge";
-import { AutoPreviewMonitor, previewPercentFor } from "@/lib/preview-scale";
-import { describeError, openPath, resetSeekLatency, takeSeekLatency } from "@/lib/playerController";
+import { completeSeek, describeError, openPath, resetSeekScheduler } from "@/lib/playerController";
 import type { PlayerEvent } from "@/lib/types";
-import { playerActions, usePlayerStore } from "@/stores/playerStore";
+import { playerActions } from "@/stores/playerStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useUiStore } from "@/stores/uiStore";
 
@@ -14,8 +13,6 @@ import { useUiStore } from "@/stores/uiStore";
  */
 export function usePlayerBridge(): void {
   const attached = useRef(false);
-  const monitor = useRef<AutoPreviewMonitor | null>(null);
-  if (monitor.current === null) monitor.current = new AutoPreviewMonitor();
 
   useEffect(() => {
     if (attached.current) return;
@@ -42,26 +39,14 @@ export function usePlayerBridge(): void {
           playerActions.setVideo(event.data);
           break;
         case "media":
-          monitor.current?.reset();
-          resetSeekLatency();
-          playerActions.setAutoPreviewPercent(100);
+          resetSeekScheduler();
           playerActions.setSeekLatency(null);
           playerActions.setMedia(event.data);
           break;
         case "seeking": {
           if (!event.data) {
-            const now = performance.now();
-            const latency = takeSeekLatency(now);
-            if (latency !== null) {
-              const tracker = monitor.current;
-              if (tracker) {
-                const percent = tracker.report(latency, now);
-                playerActions.setSeekLatency(latency);
-                if (percent !== usePlayerStore.getState().autoPreviewPercent) {
-                  playerActions.setAutoPreviewPercent(percent);
-                }
-              }
-            }
+            const latency = completeSeek();
+            if (latency !== null) playerActions.setSeekLatency(latency);
           }
           playerActions.setSeeking(event.data);
           break;
@@ -120,16 +105,15 @@ export function usePlayerBridge(): void {
     };
   }, []);
 
-  const previewScale = useSettingsStore((state) => state.playback.previewScale);
   const hwdec = useSettingsStore((state) => state.playback.hwdec);
+  const renderPath = useSettingsStore((state) => state.playback.renderPath);
+  const cacheProfile = useSettingsStore((state) => state.playback.cacheProfile);
   const hydrated = useSettingsStore((state) => state.hydrated);
-  const autoPreviewPercent = usePlayerStore((state) => state.autoPreviewPercent);
-  const previewPercent = previewPercentFor(previewScale, autoPreviewPercent);
 
   useEffect(() => {
     if (!hydrated) return;
-    void bridge.applyEngineConfig({ previewScale, previewPercent, hwdec }).catch((error) => {
+    void bridge.applyEngineConfig({ hwdec, renderPath, cacheProfile }).catch((error) => {
       console.warn("Could not apply engine config", error);
     });
-  }, [hydrated, previewScale, previewPercent, hwdec]);
+  }, [hydrated, hwdec, renderPath, cacheProfile]);
 }

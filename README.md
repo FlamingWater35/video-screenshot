@@ -55,11 +55,9 @@ frame that gets saved. It drives **libmpv in-process** &mdash; the same engine t
 plays the file &mdash; rather than screenshotting a viewport or re-encoding with a
 second `ffmpeg -ss`.
 
-> **The saved image is the decoded frame.** Preview scaling is applied at render
-> time (libmpv renders into an offscreen FBO sized to a percentage of the video
-> viewport, then the image is blitted up to fill it), never with a `vf`/`scale`
-> filter, so `screenshot-to-file` always receives the untouched frame at native
-> resolution.
+> **The saved image is the decoded frame.** The preview is drawn at the viewport
+> size, never downscaled with a `vf`/`scale` filter, so `screenshot-to-file`
+> always receives the untouched frame at native resolution.
 
 - **Frame-accurate capture**: `screenshot-to-file` with the `video` or
   `subtitles` mode reads the exact paused frame. No keyframe rounding, no
@@ -75,9 +73,10 @@ second `ffmpeg -ss`.
   separate rows around the video; on Windows the native video surface is a
   borderless window pinned directly behind the transparent UI, so nothing
   permanent covers the frame. Only the settings drawer may overlap it.
-- **Responsive seeking**: dragging the rail issues exact seeks, throttled so the
-  decoder never queues stale positions; frame stepping is a single
-  `frame-step`/`frame-back-step`.
+- **Responsive, exact seeking**: dragging the rail coalesces target positions
+  and keeps one exact seek in flight, so the newest target wins without
+  falling back to keyframes. Frame stepping is serialized so queued
+  `frame-step`/`frame-back-step` commands are never dropped.
 - **Source timestamps**: positions come from mpv&rsquo;s `time-pos` (the frame
   PTS), not `frame_index / fps`, so VFR screen recordings and mixed-cadence
   anime stay correct. `{frame}` is documented as the *estimated* frame.
@@ -126,7 +125,9 @@ Open the drawer with **Settings** or `c`. Changes are saved as you make them.
 | **Filename template** | `{video_name}_{timestamp}_{subs_flag}.{ext}` | Tokens: `{video_name}`, `{timestamp}`, `{frame}`, `{subs_flag}` (`raw`/`subs`), `{ext}`. Collisions get `_1`, `_2`, … |
 | **Overwrite on collision** | Off | Replace an existing file instead of appending a counter suffix. |
 | **Hardware decoding** | On | `hwdec=auto-safe`. Applies to playback and capture; the decoded frame is identical either way. |
-| **Preview scale** | Auto | Renders the preview at 100%, 80% or 60% of the video viewport, then scales it up to fill the area. Auto starts at 100% and steps down when seeks run slow, then steps back up when they are consistently quick. Applies to the preview only; the saved image is always native resolution. |
+| **Render path** (Windows) | Auto | Auto prefers Direct3D 11 (`vo=gpu` + `wid`, zero-copy `d3d11va`) and falls back to OpenGL WGL if the surface cannot be attached. Direct3D 11 and OpenGL can be forced for compatibility; the choice applies at the next launch. |
+| **Cache profile** | Auto | Demuxer cache budget. Auto picks Low on ≤8 GB RAM, Balanced on ≤16 GB, Generous above that; explicit profiles set 64/128/256 MiB forward+back cache and 5/10/20 s readahead. |
+| **Seek debounce** | Auto | How long a burst of timeline moves waits before sending the latest exact seek. Instant = 0 ms, Balanced = 40 ms, Smooth = 80 ms; Auto follows the last measured seek latency (12/32/64 ms). |
 | **Short seek** | 5 s | Step used by `Shift+←` / `Shift+→`. |
 | **Long seek** | 30 s | Step used by `Ctrl+←` / `Ctrl+→`. |
 | **Safe graphics** | Off | Linux/NVIDIA workaround that disables the WebKitGTK DMA-BUF renderer; takes effect after a restart. |
@@ -271,7 +272,7 @@ and releases it. Ordinary pushes to `main` only run CI.
    Sort by name, modified date, size or duration; toggle single-column and
    two-column layouts; click a tile to switch videos. If the folder is empty,
    the sidebar says so and the current video stays loaded.
-3. **Find the frame**: drag the rail (exact, throttled seeks), use
+3. **Find the frame**: drag the rail (coalesced exact seeks), use
    `Shift`/`Ctrl` + arrows for jumps, or step frame by frame with arrows.
 4. **Capture** with `s` for the clean frame or `S` for the subtitled version.
    A toast shows the filename, the mode badge and **Open folder**.
@@ -303,17 +304,18 @@ Collisions append `_1`, `_2`, … unless overwrite is enabled in the template.
 | Lever | Where | Effect |
 | :--- | :--- | :--- |
 | Hardware decoding | Settings &rarr; Performance | Uses D3D11VA/VAAPI through mpv. Off is slower but useful when a driver misbehaves. |
-| Preview scale | Settings &rarr; Performance | Renders the preview into an offscreen target at 100%, 80% or 60% of the viewport, then scales it up. A 60% preview still captures 4K frames and makes scrubbing feel lighter on weak GPUs. Auto adapts from seek latency (starts at 100%, steps down after repeated slow seeks, steps back up when seeks are consistently fast). |
+| Render path | Settings &rarr; Performance (Windows) | Auto prefers Direct3D 11 for zero-copy hardware frames and falls back to OpenGL WGL if needed. Forced paths are for troubleshooting; restart the app to apply. |
+| Cache profile | Settings &rarr; Performance | Auto selects Low/Balanced/Generous from installed RAM (64/128/256 MiB cache, 5/10/20 s readahead). Larger budgets keep more of a long GOP in memory for backward steps and seeks. |
+| Seek debounce | Settings &rarr; Performance | Coalesces drag/jump targets before an exact seek is sent. Auto adapts from the last measured seek latency; the landed frame is always the exact target. |
 | Seek intervals | Settings &rarr; Performance | Short/long jump sizes. Larger jumps mean fewer exact decodes per key press. |
-| Demuxer cache | fixed | 256 MiB read-ahead and 256 MiB back-buffer keep long-GOP backward steps from re-reading the file. |
 | HDR tone mapping | fixed | `tone-mapping=spline` plus colourspace tagging keeps SDR PNGs from looking washed out. |
-| Folder thumbnails | Sidebar | A short-lived headless libmpv instance probes each video (10% in, 320 px wide JPEG) and caches it in the `thumbnails` folder of the app cache directory. At most two probes run at once; playback and captures are untouched. |
+| Folder thumbnails | Sidebar | A short-lived headless libmpv instance probes each video (10% in, 320 px wide JPEG) and caches it in the `thumbnails` folder of the app cache directory. Auto runs one probe at a time on low-end machines and two otherwise; playback and captures are untouched. |
 
-- **Scrubbing** is exact but throttled: one seek is in flight at a time and the
-  latest pointer position wins. On a slow 4K HEVC file the preview follows the
-  decoder rather than skipping whole GOPs.
+- **Scrubbing** is exact: one seek is in flight at a time and the latest pending
+  position replaces older targets. On a slow 4K HEVC file the preview follows
+  the decoder rather than skipping whole GOPs.
 - **Backward frame stepping** across a long GOP has to decode from the previous
-  keyframe; the generous back-buffer is what keeps that in memory.
+  keyframe; the chosen cache profile's back-buffer is what keeps that in memory.
 - **`{frame}` is an estimate** on VFR sources. Use `{timestamp}` when the exact
   frame matters.
 

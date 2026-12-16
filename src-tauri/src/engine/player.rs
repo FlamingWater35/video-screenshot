@@ -9,7 +9,7 @@
 //!   lives for the whole process by design.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 
@@ -17,7 +17,7 @@ use libmpv2::events::Event;
 use libmpv2::{Format, Mpv};
 use tauri::ipc::Channel;
 
-use crate::engine::preview;
+use crate::engine::performance::{self, CacheBudget};
 use crate::error::AppError;
 use crate::ipc::{EngineConfig, MediaInfo, PlayerEvent, TrackInfo, TrackKind, VideoParams};
 
@@ -44,16 +44,13 @@ pub struct MpvEngine {
     config: RwLock<EngineConfig>,
     scrub_muted: AtomicBool,
     mute_before_scrub: AtomicBool,
-    /// Render scale (percentage of the video viewport) shared with the
-    /// platform render surface. The surface reads it on every frame.
-    preview_percent: Arc<AtomicU8>,
 }
 
 impl MpvEngine {
     pub fn new(config: &EngineConfig) -> Result<Self, AppError> {
         let mpv = Mpv::with_initializer(|init| {
             for (name, value) in base_options(config) {
-                match init.set_option(name, value) {
+                match init.set_option(name, value.as_str()) {
                     Ok(()) => {}
                     // Distro libmpv builds differ in optional settings (Ubuntu
                     // 24.04 ships mpv 0.37 without `background-color`). A
@@ -78,17 +75,19 @@ impl MpvEngine {
             libmpv2_sys::mpv_request_log_messages(mpv.ctx.as_ptr(), c"error".as_ptr());
         }
 
-        let preview_percent =
-            preview::effective_percent(&config.preview_scale, Some(config.preview_percent));
+        let mut normalized = config.clone();
+        normalized.render_path =
+            performance::normalize_render_path(&config.render_path).to_string();
+        normalized.cache_profile =
+            performance::normalize_cache_profile(&config.cache_profile).to_string();
         let engine = Self {
             mpv,
             channel: Arc::new(Mutex::new(None)),
             stop: Arc::new(AtomicBool::new(false)),
             worker: Mutex::new(None),
-            config: RwLock::new(config.clone()),
+            config: RwLock::new(normalized),
             scrub_muted: AtomicBool::new(false),
             mute_before_scrub: AtomicBool::new(false),
-            preview_percent: Arc::new(AtomicU8::new(preview_percent)),
         };
 
         engine.install_observers()?;
@@ -155,9 +154,14 @@ impl MpvEngine {
         self.mpv
     }
 
-    /// Shared render-scale percentage for the platform render surface.
-    pub fn preview_percent(&self) -> Arc<AtomicU8> {
-        Arc::clone(&self.preview_percent)
+    /// Requested render path (`"auto" | "d3d11" | "opengl"`), read once when
+    /// the native surface is attached. Changes apply on the next launch.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub fn render_path(&self) -> String {
+        self.config
+            .read()
+            .map(|config| config.render_path.clone())
+            .unwrap_or_else(|_| "auto".to_string())
     }
 
     /// Selects the video output. Used by surface embedding to switch from
@@ -235,9 +239,9 @@ impl MpvEngine {
     pub fn seek_scrub(&self, target_seconds: f64) -> Result<(), AppError> {
         let target = target_seconds.max(0.0);
         self.mute_for_scrub();
-        // Exact during the drag: keyframe seeks made the preview jump across
-        // GOPs, which read as "skipping frames". The frontend throttles these
-        // to keep the decoder from queueing work.
+        // Every preview stays exact. Keyframe-only seeks skipped whole GOPs
+        // and jumped the preview far past the pointer; the frontend coalesces
+        // rapid moves instead, so the decoder never builds up a backlog.
         self.mpv
             .command("seek", &[&format!("{target:.3}"), "absolute+exact"])?;
         Ok(())
@@ -339,18 +343,44 @@ impl MpvEngine {
         self.property_f64("time-pos")
     }
 
-    /// Applies a new engine configuration (hardware decoding + preview scale).
+    /// Applies a new engine configuration (hardware decoding + cache profile).
+    ///
+    /// `render_path` is stored for the next launch but cannot be switched live
+    /// without recreating the native surface; the settings UI says so.
     pub fn apply_config(&self, config: &EngineConfig) -> Result<(), AppError> {
+        let mut normalized = config.clone();
+        normalized.render_path =
+            performance::normalize_render_path(&config.render_path).to_string();
+        normalized.cache_profile =
+            performance::normalize_cache_profile(&config.cache_profile).to_string();
         if let Ok(mut guard) = self.config.write() {
-            *guard = config.clone();
+            *guard = normalized.clone();
         }
-        let hwdec = if config.hwdec { "auto-safe" } else { "no" };
+        let hwdec = if normalized.hwdec { "auto-safe" } else { "no" };
         self.mpv.set_property("hwdec", hwdec)?;
-        self.preview_percent.store(
-            preview::effective_percent(&config.preview_scale, Some(config.preview_percent)),
-            Ordering::Relaxed,
-        );
+        let budget =
+            performance::cache_budget(&normalized.cache_profile, performance::total_memory_bytes());
+        self.apply_cache_budget(&budget)?;
         Ok(())
+    }
+
+    fn apply_cache_budget(&self, budget: &CacheBudget) -> Result<(), AppError> {
+        self.set_optional_property("demuxer-max-bytes", &budget.max_bytes.to_string())?;
+        self.set_optional_property("demuxer-max-back-bytes", &budget.max_back_bytes.to_string())?;
+        self.set_optional_property("demuxer-readahead-secs", &budget.readahead_secs.to_string())?;
+        self.set_optional_property("cache-secs", &budget.cache_secs.to_string())?;
+        Ok(())
+    }
+
+    fn set_optional_property(&self, name: &str, value: &str) -> Result<(), AppError> {
+        match self.mpv.set_property(name, value) {
+            Ok(()) => Ok(()),
+            Err(libmpv2::Error::Raw(libmpv2::mpv_error::OptionNotFound)) => {
+                tracing::debug!("libmpv does not support option {name}; skipping");
+                Ok(())
+            }
+            Err(error) => Err(error.into()),
+        }
     }
 
     fn mute_for_scrub(&self) {
@@ -377,10 +407,15 @@ impl Drop for MpvEngine {
     }
 }
 
-fn base_options(config: &EngineConfig) -> Vec<(&'static str, &'static str)> {
+fn base_options(config: &EngineConfig) -> Vec<(&'static str, String)> {
+    fn opt(name: &'static str, value: impl Into<String>) -> (&'static str, String) {
+        (name, value.into())
+    }
+
     let hwdec = if config.hwdec { "auto-safe" } else { "no" };
-    // On Windows the surface backend switches to `vo=libmpv` once its OpenGL
-    // render context exists, and falls back to `vo=gpu` + `wid` otherwise.
+    let cache = performance::cache_budget(&config.cache_profile, performance::total_memory_bytes());
+    // Windows prefers `vo=gpu` + `wid` (Direct3D 11, zero-copy decode); the
+    // OpenGL render path switches to `vo=libmpv` during surface attachment.
     // On Linux the GTK/OpenGL render context drives the libmpv VO.
     #[cfg(target_os = "windows")]
     let video_output: &[(&str, &str)] = &[("vo", "gpu")];
@@ -399,35 +434,41 @@ fn base_options(config: &EngineConfig) -> Vec<(&'static str, &'static str)> {
     let video_output: &[(&str, &str)] = &[("vo", "libmpv")];
 
     let mut options = vec![
-        ("idle", "yes"),
-        ("keep-open", "yes"),
-        ("pause", "yes"),
-        ("terminal", "no"),
-        ("msg-level", "all=error"),
-        ("input-default-bindings", "no"),
-        ("input-vo-keyboard", "no"),
-        ("osc", "no"),
-        ("osd-level", "0"),
-        ("hr-seek", "yes"),
-        ("hr-seek-framedrop", "yes"),
-        ("demuxer-max-bytes", "268435456"),
-        ("demuxer-max-back-bytes", "268435456"),
-        ("demuxer-readahead-secs", "20"),
-        ("cache", "yes"),
-        ("cache-secs", "30"),
-        ("screenshot-sw", "yes"),
-        ("screenshot-format", "png"),
-        ("screenshot-tag-colorspace", "yes"),
-        ("screenshot-high-bit-depth", "no"),
-        ("tone-mapping", "spline"),
-        ("hdr-compute-peak", "yes"),
-        ("target-colorspace-hint", "no"),
-        ("keepaspect-window", "yes"),
-        ("background-color", "#000000"),
-        ("audio-client-name", "video-screenshot"),
+        opt("idle", "yes"),
+        opt("keep-open", "yes"),
+        opt("pause", "yes"),
+        opt("terminal", "no"),
+        opt("msg-level", "all=error"),
+        opt("input-default-bindings", "no"),
+        opt("input-vo-keyboard", "no"),
+        opt("osc", "no"),
+        opt("osd-level", "0"),
+        opt("hr-seek", "yes"),
+        opt("hr-seek-framedrop", "yes"),
+        opt("demuxer-max-bytes", cache.max_bytes.to_string()),
+        opt("demuxer-max-back-bytes", cache.max_back_bytes.to_string()),
+        opt("demuxer-readahead-secs", cache.readahead_secs.to_string()),
+        opt("cache", "yes"),
+        opt("cache-secs", cache.cache_secs.to_string()),
+        opt("screenshot-sw", "yes"),
+        opt("screenshot-format", "png"),
+        opt("screenshot-tag-colorspace", "yes"),
+        opt("screenshot-high-bit-depth", "no"),
+        opt("tone-mapping", "spline"),
+        opt("hdr-compute-peak", "yes"),
+        opt("target-colorspace-hint", "no"),
+        opt("keepaspect-window", "yes"),
+        opt("background-color", "#000000"),
+        opt("audio-client-name", "video-screenshot"),
     ];
-    options.push(("hwdec", hwdec));
-    options.extend(video_output.iter().copied());
+    #[cfg(target_os = "windows")]
+    options.push(opt("gpu-api", "d3d11"));
+    options.push(opt("hwdec", hwdec));
+    options.extend(
+        video_output
+            .iter()
+            .map(|(name, value)| (*name, (*value).to_string())),
+    );
     options
 }
 

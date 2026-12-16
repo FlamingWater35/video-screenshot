@@ -1,7 +1,7 @@
 //! Native playback engine (embedded libmpv).
 
 pub mod capture;
+pub mod performance;
 mod player;
-pub mod preview;
 
 pub use player::MpvEngine;

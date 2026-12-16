@@ -2,7 +2,7 @@
 //!
 //! `screenshot-to-file` with the `video`/`subtitles` mode reads the decoded
 //! frame at the source resolution: viewport scaling never touches the
-//! capture because preview scaling is applied at render time only.
+//! capture because the preview is rendered at viewport size only.
 
 use std::fs;
 use std::path::{Path, PathBuf};

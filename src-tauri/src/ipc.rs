@@ -181,24 +181,29 @@ fn default_true() -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EngineConfig {
-    /// `"auto" | "100" | "80" | "60"`.
-    pub preview_scale: String,
-    /// Effective render percentage picked by the auto monitor (ignored by
-    /// explicit modes).
-    #[serde(default = "default_preview_percent")]
-    pub preview_percent: u8,
+    /// `"auto" | "d3d11" | "opengl"`.
+    #[serde(default = "default_render_path")]
+    pub render_path: String,
+    /// `"auto" | "minimal" | "balanced" | "generous"`.
+    #[serde(default = "default_cache_profile")]
+    pub cache_profile: String,
+    #[serde(default = "default_true")]
     pub hwdec: bool,
 }
 
-fn default_preview_percent() -> u8 {
-    100
+fn default_render_path() -> String {
+    "auto".to_string()
+}
+
+fn default_cache_profile() -> String {
+    "auto".to_string()
 }
 
 impl Default for EngineConfig {
     fn default() -> Self {
         Self {
-            preview_scale: "auto".to_string(),
-            preview_percent: 100,
+            render_path: default_render_path(),
+            cache_profile: default_cache_profile(),
             hwdec: true,
         }
     }
@@ -215,4 +220,9 @@ pub struct RuntimeInfo {
     pub default_output_dir: String,
     pub safe_graphics_recommended: bool,
     pub engine_error: Option<String>,
+    /// Installed physical memory in MiB, when the platform can report it.
+    pub total_memory_mb: Option<u64>,
+    pub logical_cpus: u32,
+    /// Automatic number of folder-thumbnail probes allowed to run at once.
+    pub thumbnail_concurrency: u32,
 }

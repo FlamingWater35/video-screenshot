@@ -287,8 +287,10 @@ export class DemoEngine {
   }
 
   seek(seconds: number): void {
+    this.emit({ event: "seeking", data: true });
     this.time = Math.min(DURATION, Math.max(0, seconds));
     this.emit({ event: "timePos", data: this.time });
+    this.emit({ event: "seeking", data: false });
   }
 
   seekRelative(delta: number): void {

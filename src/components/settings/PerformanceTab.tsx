@@ -4,7 +4,14 @@ import { useEffect, useState } from "react";
 import { Field, Kbd, SectionTitle, SegmentedControl, Switch } from "@/components/ui/primitives";
 import { clamp } from "@/lib/format";
 import { displayCombo } from "@/lib/keycombo";
-import { PREVIEW_SCALE_OPTIONS, previewPercentFor } from "@/lib/preview-scale";
+import {
+  CACHE_PROFILE_OPTIONS,
+  DEBOUNCE_MODE_OPTIONS,
+  RENDER_PATH_OPTIONS,
+  cacheBudgetFor,
+  debounceDelayMs,
+  effectiveCacheProfile,
+} from "@/lib/performance";
 import { usePlayerStore } from "@/stores/playerStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 
@@ -23,6 +30,16 @@ function SectionHeading({ children }: { children: string }) {
 function comboLabel(combo: string | undefined): string {
   if (!combo) return "Unbound";
   return displayCombo(combo).replaceAll("ArrowLeft", "←").replaceAll("ArrowRight", "→");
+}
+
+function formatMemory(mb: number | null): string {
+  if (mb === null) return "unknown";
+  if (mb >= 1024) return `${Number((mb / 1024).toFixed(mb % 1024 === 0 ? 0 : 1))} GB`;
+  return `${mb} MB`;
+}
+
+function formatMiB(bytes: number): string {
+  return `${Math.round(bytes / (1024 * 1024))} MiB`;
 }
 
 interface SeekFieldProps {
@@ -91,59 +108,52 @@ function RuntimeRow({ label, value }: { label: string; value: string }) {
 export default function PerformanceTab() {
   const playback = useSettingsStore((state) => state.playback);
   const updatePlayback = useSettingsStore((state) => state.updatePlayback);
-  const setPreviewScale = useSettingsStore((state) => state.setPreviewScale);
   const platform = useSettingsStore((state) => state.platform);
   const demoMode = useSettingsStore((state) => state.demoMode);
   const runtime = useSettingsStore((state) => state.runtime);
   const seekShortBack = useSettingsStore((state) => state.keybinds.seekShortBack[0] ?? "");
   const seekLongBack = useSettingsStore((state) => state.keybinds.seekLongBack[0] ?? "");
   const video = usePlayerStore((state) => state.video);
-  const autoPreviewPercent = usePlayerStore((state) => state.autoPreviewPercent);
   const seekLatencyMs = usePlayerStore((state) => state.seekLatencyMs);
 
-  const previewPercent = previewPercentFor(playback.previewScale, autoPreviewPercent);
-  const isAuto = playback.previewScale === "auto";
   const isLinux = platform === "linux";
+  const isWindows = platform === "windows";
   const recommended = runtime?.safeGraphicsRecommended ?? false;
+  const memoryMb = runtime?.totalMemoryMb ?? null;
+  const effectiveCache = effectiveCacheProfile(playback.cacheProfile, memoryMb);
+  const budget = cacheBudgetFor(playback.cacheProfile, memoryMb);
+  const debounceDelay = debounceDelayMs(playback.debounceMode, seekLatencyMs);
 
   return (
     <div className="flex flex-col gap-6">
       <section className="space-y-2.5">
-        <SectionHeading>Preview</SectionHeading>
+        <SectionHeading>Rendering</SectionHeading>
 
-        <SegmentedControl
-          value={playback.previewScale}
-          options={[...PREVIEW_SCALE_OPTIONS]}
-          onChange={setPreviewScale}
-        />
+        {isWindows ? (
+          <>
+            <SegmentedControl
+              value={playback.renderPath}
+              options={[...RENDER_PATH_OPTIONS]}
+              onChange={(renderPath) => updatePlayback({ renderPath })}
+            />
 
-        <p className="text-[0.625rem] leading-relaxed text-muted">
-          The preview renders at a percentage of the video viewport, then scales up to fill it.
-          Captured frames always come from the full-resolution source.
-        </p>
+            <p className="text-[0.625rem] leading-relaxed text-muted">
+              Auto prefers Direct3D 11, which keeps hardware-decoded frames on the GPU without a
+              copy and uses the least CPU. OpenGL is the compatibility fallback when the D3D11
+              surface is unavailable.
+            </p>
 
-        {isAuto ? (
+            <p className="text-[0.625rem] leading-relaxed text-faint">
+              Render path changes apply from the next launch.
+            </p>
+          </>
+        ) : (
           <p className="text-[0.625rem] leading-relaxed text-faint">
-            Auto starts at 100% and steps down when seeks run slow, then steps back up when they are
-            consistently quick.
+            {isLinux
+              ? "Linux renders through the GTK/OpenGL surface when the overlay is available; the render-path switch is Windows-only."
+              : "The render-path switch is Windows-only; this preview uses the browser fallback."}
           </p>
-        ) : null}
-
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[0.625rem] text-faint">
-          <span>
-            {isAuto ? `auto · ${previewPercent}% of viewport` : `${previewPercent}% of viewport`}
-          </span>
-          {isAuto && seekLatencyMs !== null ? (
-            <>
-              <span aria-hidden="true">·</span>
-              <span>last seek {Math.round(seekLatencyMs)} ms</span>
-            </>
-          ) : null}
-          <span aria-hidden="true">·</span>
-          <span>
-            {video ? `capture ${video.width} × ${video.height}` : "capture at source resolution"}
-          </span>
-        </div>
+        )}
       </section>
 
       <section className="space-y-2">
@@ -153,12 +163,70 @@ export default function PerformanceTab() {
           checked={playback.hwdec}
           onChange={(hwdec) => updatePlayback({ hwdec })}
           label="Hardware decoding"
-          description="Auto-safe: falls back to software when the GPU decoder cannot take the stream."
+          description="Auto-safe: uses D3D11VA/VAAPI when the GPU supports the stream and falls back to software when it does not."
         />
       </section>
 
       <section className="space-y-2.5">
-        <SectionHeading>Seeking</SectionHeading>
+        <SectionHeading>Memory &amp; cache</SectionHeading>
+
+        <SegmentedControl
+          value={playback.cacheProfile}
+          options={[...CACHE_PROFILE_OPTIONS]}
+          onChange={(cacheProfile) => updatePlayback({ cacheProfile })}
+        />
+
+        <p className="text-[0.625rem] leading-relaxed text-muted">
+          The demuxer cache keeps decoded packets around so forward and backward seeks do not
+          re-read the file. Auto picks Low on 8 GB of RAM or less, Balanced up to 16 GB, and
+          Generous above that.
+        </p>
+
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[0.625rem] text-faint">
+          <span>
+            {playback.cacheProfile === "auto"
+              ? `auto · ${effectiveCache} (${formatMemory(memoryMb)} RAM)`
+              : effectiveCache}
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>{formatMiB(budget.maxBytes)} read-ahead / back-buffer</span>
+          <span aria-hidden="true">·</span>
+          <span>{budget.readaheadSecs} s ahead</span>
+        </div>
+      </section>
+
+      <section className="space-y-2.5">
+        <SectionHeading>Input &amp; seeking</SectionHeading>
+
+        <SegmentedControl
+          value={playback.debounceMode}
+          options={[...DEBOUNCE_MODE_OPTIONS]}
+          onChange={(debounceMode) => updatePlayback({ debounceMode })}
+        />
+
+        <p className="text-[0.625rem] leading-relaxed text-muted">
+          Seeks always land on the exact frame. Coalescing only controls when the next decode
+          starts: newer targets replace older pending ones and one seek stays in flight at a time,
+          so a slow decoder never builds a backlog. Auto follows the last measured seek latency.
+        </p>
+
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[0.625rem] text-faint">
+          <span>
+            {playback.debounceMode === "auto"
+              ? `auto · ${debounceDelay} ms delay`
+              : `${debounceDelay} ms delay`}
+          </span>
+          {seekLatencyMs !== null ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>last seek {Math.round(seekLatencyMs)} ms</span>
+            </>
+          ) : null}
+          <span aria-hidden="true">·</span>
+          <span>
+            {video ? `source ${video.width} × ${video.height}` : "capture at source resolution"}
+          </span>
+        </div>
 
         <div className="grid grid-cols-2 gap-3">
           <SeekField
@@ -230,6 +298,12 @@ export default function PerformanceTab() {
           <RuntimeRow label="Platform" value={platform} />
           <RuntimeRow label="mpv" value={runtime?.mpvVersion ?? "—"} />
           <RuntimeRow label="Video output" value={runtime?.vo ?? "—"} />
+          <RuntimeRow label="Memory" value={formatMemory(memoryMb)} />
+          <RuntimeRow label="CPU threads" value={runtime ? String(runtime.logicalCpus) : "—"} />
+          <RuntimeRow
+            label="Thumbnail probes"
+            value={runtime ? String(runtime.thumbnailConcurrency) : "—"}
+          />
           <RuntimeRow label="Mode" value={demoMode ? "demo" : "native"} />
         </dl>
       </section>

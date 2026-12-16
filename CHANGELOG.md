@@ -3,6 +3,38 @@
 All notable changes to Video Screenshot are listed here. Versions follow
 [Semantic Versioning](https://semver.org/); the first release is `1.0.0`.
 
+## Unreleased
+
+### Added
+
+- **Performance controls with automatic defaults.** Settings → Performance now
+  exposes the Windows render path (Auto / Direct3D 11 / OpenGL), demuxer cache
+  profile (Auto / Low / Balanced / Generous), and seek debounce (Auto / Instant
+  / Balanced / Smooth), plus runtime information (mpv version, video output,
+  RAM, CPU threads and thumbnail concurrency).
+- Auto policies detect the machine: Windows Auto prefers zero-copy Direct3D 11
+  (`vo=gpu` + `wid`) with WGL OpenGL as fallback; cache profiles scale with
+  installed RAM (64/128/256 MiB budgets); thumbnail probes use one or two
+  workers; seek debounce follows the last measured seek latency. Render path
+  and cache profile are read before the surface is created so they apply at
+  next launch; hardware decoding and cache changes apply live.
+- Frame-step commands are serialized and the transport shows the pending step
+  count, so rapid backward/forward presses are no longer coalesced away.
+
+### Removed
+
+- The preview scale setting and offscreen preview FBO/GL stage. The preview is
+  rendered at viewport size and captures always use the native decoded frame.
+
+### Changed
+
+- Every timeline drag seek is now exact (`absolute+exact`); keyframe-only
+  preview seeking was removed because it skipped whole GOPs. Scrubbing
+  coalesces targets instead, keeping one seek in flight and letting newer
+  positions replace older pending ones.
+- Demuxer cache sizes are selected by profile and installed memory instead of
+  a fixed 256 MiB.
+
 ## 1.3.0 — 2026-12-16
 
 ### Added

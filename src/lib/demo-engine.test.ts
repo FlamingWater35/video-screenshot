@@ -73,4 +73,16 @@ describe("DemoEngine", () => {
     expect(result.mode).toBe("raw");
     expect(result.filename.endsWith("_raw.jpg")).toBe(true);
   });
+
+  it("brackets a seek with seeking true/false around the new time", () => {
+    const events = collect();
+    events.length = 0;
+
+    demoEngine.seek(12.5);
+
+    expect(events.map((event) => event.event)).toEqual(["seeking", "timePos", "seeking"]);
+    expect(events[0]).toMatchObject({ event: "seeking", data: true });
+    expect(events[1]).toMatchObject({ event: "timePos", data: 12.5 });
+    expect(events[2]).toMatchObject({ event: "seeking", data: false });
+  });
 });

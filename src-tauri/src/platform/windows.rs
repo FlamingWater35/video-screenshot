@@ -8,12 +8,13 @@
 //! layer, so the transport bars and toasts float over the video while the
 //! video itself is composited by DWM as a normal window.
 //!
-//! Preview quality is controlled at render time: the window owns a WGL OpenGL
-//! context, libmpv renders through the render API into an FBO sized to the
-//! selected percentage of the viewport, and the FBO is blitted up to the whole
-//! window. `screenshot-to-file` still reads the untouched full-resolution
-//! decoded frame. If WGL or the render context is unavailable the backend
-//! falls back to `vo=gpu` + `wid` (full-resolution preview only).
+//! The default path is `vo=gpu` + `wid`: mpv renders through Direct3D 11 into
+//! the surface window, so the decoder hand-off is zero-copy (`d3d11va`) and
+//! seeking/playback use far less CPU and memory bandwidth than an OpenGL
+//! readback. A WGL OpenGL render-context path remains selectable for
+//! compatibility; `screenshot-to-file` always reads the full-resolution
+//! decoded frame in both paths. Auto prefers D3D11 and falls back to WGL if
+//! the D3D11 surface cannot be attached.
 //!
 //! The surface is repositioned from Rust window events (never polled from JS)
 //! and re-inserted behind the app window whenever the app is focused, so the
@@ -22,7 +23,7 @@
 use std::cell::RefCell;
 use std::ffi::{c_char, c_void, CString, OsString};
 use std::os::windows::ffi::OsStrExt;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Once};
 
 use libmpv2::render::{OpenGLInitParams, RenderContext, RenderParam, RenderParamApiType};
@@ -31,7 +32,6 @@ use tauri::{AppHandle, Manager, WebviewWindow, WindowEvent};
 
 use crate::engine::MpvEngine;
 use crate::error::AppError;
-use crate::platform::gl_stage::GlStage;
 
 type Hwnd = isize;
 type Hdc = *mut c_void;
@@ -58,8 +58,6 @@ struct RenderState {
     hdc: Hdc,
     glrc: Hglrc,
     context: RenderContext<'static>,
-    stage: GlStage,
-    percent: Arc<AtomicU8>,
     pending: Arc<AtomicBool>,
 }
 
@@ -261,22 +259,31 @@ pub fn attach(app: &AppHandle, engine: &MpvEngine) -> Result<(), AppError> {
         .ok_or_else(|| AppError::Internal("main window is missing".to_string()))?;
 
     let parent = parent_hwnd(&window)?;
-    let surface = match try_attach_render(parent, engine) {
-        Ok(surface) => {
-            tracing::info!("libmpv render surface attached to window {surface}");
-            surface
-        }
-        Err(error) => {
-            tracing::warn!(
-                "OpenGL preview surface unavailable ({error}); falling back to vo=gpu + wid"
-            );
-            engine.set_video_output("gpu")?;
-            engine.set_flag("screenshot-sw", true)?;
-            let surface = create_gdi_surface(parent)?;
-            engine.attach_handle(surface as i64)?;
-            tracing::info!("libmpv gpu surface attached to window {surface}");
-            surface
-        }
+    let surface = match engine.render_path().as_str() {
+        "opengl" => match try_attach_render(parent, engine) {
+            Ok(surface) => {
+                tracing::info!("libmpv OpenGL render surface attached to window {surface}");
+                surface
+            }
+            Err(error) => {
+                tracing::warn!(
+                    "OpenGL render surface unavailable ({error}); falling back to D3D11"
+                );
+                attach_d3d11(parent, engine)?
+            }
+        },
+        _ => match attach_d3d11(parent, engine) {
+            Ok(surface) => {
+                tracing::info!("libmpv D3D11 surface attached to window {surface}");
+                surface
+            }
+            Err(error) => {
+                tracing::warn!(
+                    "D3D11 surface unavailable ({error}); falling back to the OpenGL render API"
+                );
+                try_attach_render(parent, engine)?
+            }
+        },
     };
 
     if let Ok(mut slot) = SURFACE.lock() {
@@ -317,17 +324,6 @@ pub fn set_bounds(
         sync_surface(&window, parent, surface);
     }
     Ok(())
-}
-
-/// Asks the OpenGL surface to redraw the current frame, e.g. after the
-/// preview percentage changed while the player is paused.
-pub fn refresh_preview() {
-    let surface = SURFACE.lock().ok().and_then(|slot| *slot);
-    if let Some(surface) = surface {
-        unsafe {
-            PostMessageW(surface, WM_APP_RENDER, 0, 0);
-        }
-    }
 }
 
 /// Destroys the native video surface and releases its GL/libmpv render context.
@@ -382,6 +378,26 @@ fn try_attach_render(parent: Hwnd, engine: &MpvEngine) -> Result<Hwnd, AppError>
     let surface = create_render_surface(parent)?;
     if let Err(error) = setup_render_state(surface, engine) {
         destroy_render_state(surface);
+        unsafe {
+            DestroyWindow(surface);
+        }
+        return Err(error);
+    }
+    Ok(surface)
+}
+
+/// The preferred zero-copy path: mpv's GPU output renders directly into the
+/// surface window through D3D11, and hardware decoding stays in D3D11 surfaces
+/// instead of copying frames back to the decoder for an OpenGL readback.
+fn attach_d3d11(parent: Hwnd, engine: &MpvEngine) -> Result<Hwnd, AppError> {
+    let surface = create_gpu_surface(parent)?;
+    let result = (|| -> Result<(), AppError> {
+        engine.set_video_output("gpu")?;
+        engine.set_flag("screenshot-sw", true)?;
+        engine.attach_handle(surface as i64)?;
+        Ok(())
+    })();
+    if let Err(error) = result {
         unsafe {
             DestroyWindow(surface);
         }
@@ -486,11 +502,6 @@ fn setup_render_state(surface: Hwnd, engine: &MpvEngine) -> Result<(), AppError>
         }
     }
 
-    let loader = |name: &str| opengl_proc(name);
-    let stage = GlStage::new(&loader).ok_or_else(|| {
-        AppError::Engine("required OpenGL framebuffer functions are unavailable".to_string())
-    })?;
-
     engine.set_video_output("libmpv")?;
     let mpv = engine.mpv_static();
     let params = vec![
@@ -528,8 +539,6 @@ fn setup_render_state(surface: Hwnd, engine: &MpvEngine) -> Result<(), AppError>
             hdc,
             glrc,
             context,
-            stage,
-            percent: engine.preview_percent(),
             pending,
         });
     });
@@ -559,7 +568,7 @@ impl Drop for GlGuard {
     }
 }
 
-fn create_gdi_surface(parent: Hwnd) -> Result<Hwnd, AppError> {
+fn create_gpu_surface(parent: Hwnd) -> Result<Hwnd, AppError> {
     let class = wide("STATIC");
     let title = wide("video-screenshot surface");
     let mut rect = Rect::EMPTY;
@@ -717,10 +726,9 @@ fn render_surface(hwnd: Hwnd) {
         }
         let width = (rect.right - rect.left).max(1);
         let height = (rect.bottom - rect.top).max(1);
-        let percent = state.percent.load(Ordering::Relaxed);
         let _ = state.context.update();
-        if let Err(error) = state.stage.render(&state.context, width, height, percent) {
-            tracing::debug!("preview render failed: {error}");
+        if let Err(error) = state.context.render::<()>(0, width, height, true) {
+            tracing::debug!("OpenGL render failed: {error}");
             return;
         }
         unsafe {
@@ -747,13 +755,11 @@ fn destroy_render_state(hwnd: Hwnd) {
             hdc,
             glrc,
             context,
-            mut stage,
             ..
         } = state;
         unsafe {
             wglMakeCurrent(hdc, glrc);
         }
-        stage.dispose();
         // Drop the render context while its GL context is still current.
         drop(context);
         unsafe {

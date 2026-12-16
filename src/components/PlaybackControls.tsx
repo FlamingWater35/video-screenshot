@@ -30,6 +30,7 @@ export default function PlaybackControls() {
   const status = usePlayerStore((state) => state.status);
   const paused = usePlayerStore((state) => state.paused);
   const hasMedia = usePlayerStore((state) => state.status === "ready" && state.media !== null);
+  const stepPending = usePlayerStore((state) => state.stepPending);
   const keybinds = useSettingsStore((state) => state.keybinds);
   const seekShort = useSettingsStore((state) => state.playback.seekShort);
 
@@ -43,7 +44,17 @@ export default function PlaybackControls() {
     "disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent";
 
   return (
-    <div aria-busy={loading} className="flex items-center gap-0.5">
+    <div aria-busy={loading || stepPending > 0} className="relative flex items-center gap-0.5">
+      {stepPending > 0 ? (
+        <span
+          role="status"
+          aria-label={`Stepping frames, ${stepPending} pending`}
+          className="pointer-events-none absolute left-1/2 top-0 flex -translate-x-1/2 -translate-y-[70%] items-center gap-1 rounded-full border border-amber/30 bg-void px-1.5 py-0.5 font-mono text-[0.5625rem] leading-none text-amber"
+        >
+          <LoaderCircle size={9} className="animate-spin" aria-hidden />
+          {stepPending}
+        </span>
+      ) : null}
       <Tip label="Back one frame" hint={hint("stepBack")}>
         <IconButton
           label="Step back one frame"

@@ -1,4 +1,5 @@
 import { enableDemoFallback, getRuntimeInfo, getStartupFile, isDemo } from "./bridge";
+import { thumbnailConcurrencyFor } from "./performance";
 import { loadPersistedSettings } from "./settings-storage";
 import type { RuntimeInfo } from "./types";
 import { playerActions } from "@/stores/playerStore";
@@ -10,6 +11,7 @@ const FALLBACK_DIRECTORY =
     : "C:\\Users\\You\\Pictures\\VideoScreenshot";
 
 function fallbackRuntime(): RuntimeInfo {
+  const logicalCpus = navigator.hardwareConcurrency || 4;
   return {
     platform: "unknown",
     version: "demo",
@@ -18,6 +20,9 @@ function fallbackRuntime(): RuntimeInfo {
     demo: isDemo,
     defaultOutputDir: FALLBACK_DIRECTORY,
     safeGraphicsRecommended: false,
+    totalMemoryMb: null,
+    logicalCpus,
+    thumbnailConcurrency: thumbnailConcurrencyFor(logicalCpus, null),
   };
 }
 

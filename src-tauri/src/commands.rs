@@ -163,7 +163,6 @@ pub fn apply_engine_config(
     let engine = state.engine()?;
     engine.apply_config(&config)?;
     state.set_config(config);
-    crate::platform::refresh_preview();
     Ok(())
 }
 

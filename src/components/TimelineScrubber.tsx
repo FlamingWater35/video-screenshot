@@ -7,8 +7,8 @@
  *
  * Performance contract: this component subscribes to `timePos` directly so the
  * 60 Hz playback updates never reach `TransportBar`. While dragging it keeps a
- * local preview position and only calls `seekTo(..., false)` at most once per
- * animation frame; the exact seek happens once, on release.
+ * local preview position and hands every move to the coalescing seek scheduler
+ * in `playerController`; the exact release seek flushes immediately.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -37,13 +37,9 @@ export default function TimelineScrubber() {
   const ready = status === "ready" && duration > 0;
   const loading = status === "loading";
   const trackRef = useRef<HTMLDivElement | null>(null);
-  const rafRef = useRef<number | null>(null);
-  const pendingRef = useRef(0);
   const lastRef = useRef(0);
   const draggingRef = useRef(false);
   const readyRef = useRef(ready);
-  const throttleRef = useRef<number | null>(null);
-  const lastSentRef = useRef(0);
 
   const [preview, setPreview] = useState<number | null>(null);
   const [hover, setHover] = useState<HoverPoint | null>(null);
@@ -57,48 +53,6 @@ export default function TimelineScrubber() {
     const ratio = clamp((clientX - rect.left) / rect.width, 0, 1);
     return { seconds: ratio * max, ratio };
   }, []);
-
-  const scheduleScrub = useCallback((seconds: number) => {
-    pendingRef.current = seconds;
-    if (rafRef.current !== null || throttleRef.current !== null) return;
-
-    const flush = (): void => {
-      rafRef.current = null;
-      // Never queue a second seek while mpv is still landing the previous one:
-      // the pointer may move faster than the decoder, and stale seeks would
-      // make the preview jump around.
-      if (usePlayerStore.getState().seeking) {
-        throttleRef.current = window.setTimeout(() => {
-          throttleRef.current = null;
-          rafRef.current = window.requestAnimationFrame(flush);
-        }, 30);
-        return;
-      }
-      lastSentRef.current = performance.now();
-      void seekTo(pendingRef.current, false);
-    };
-
-    // Exact seeks make the preview track the pointer frame by frame, but each
-    // one decodes from the previous keyframe. Send at most ~22 per second so
-    // the decoder does not fall into a backlog while dragging.
-    const wait = Math.max(0, 45 - (performance.now() - lastSentRef.current));
-    if (wait === 0) {
-      rafRef.current = window.requestAnimationFrame(flush);
-    } else {
-      throttleRef.current = window.setTimeout(() => {
-        throttleRef.current = null;
-        rafRef.current = window.requestAnimationFrame(flush);
-      }, wait);
-    }
-  }, []);
-
-  useEffect(
-    () => () => {
-      if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
-      if (throttleRef.current !== null) window.clearTimeout(throttleRef.current);
-    },
-    [],
-  );
 
   useEffect(() => {
     if (!loading) return;
@@ -120,7 +74,7 @@ export default function TimelineScrubber() {
     lastRef.current = point.seconds;
     setPreview(point.seconds);
     setHover(point);
-    scheduleScrub(point.seconds);
+    void seekTo(point.seconds, false);
   };
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
@@ -130,7 +84,7 @@ export default function TimelineScrubber() {
     if (!draggingRef.current) return;
     lastRef.current = point.seconds;
     setPreview(point.seconds);
-    scheduleScrub(point.seconds);
+    void seekTo(point.seconds, false);
   };
 
   const finishScrub = (event: ReactPointerEvent<HTMLDivElement>, cancelled: boolean): void => {
@@ -138,14 +92,6 @@ export default function TimelineScrubber() {
     draggingRef.current = false;
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    if (rafRef.current !== null) {
-      window.cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-    if (throttleRef.current !== null) {
-      window.clearTimeout(throttleRef.current);
-      throttleRef.current = null;
     }
     const target = clampToStore(cancelled ? lastRef.current : secondsAt(event.clientX).seconds);
     setPreview(null);

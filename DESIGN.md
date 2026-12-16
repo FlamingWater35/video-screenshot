@@ -69,24 +69,29 @@ Consequences that the UI must respect:
 
 ### Windows
 
-1. **Preferred path (OpenGL preview stage):** create a borderless top-level
-   window with its own WGL context, set `vo=libmpv`, and bind a libmpv
-   `RenderContext` (`AdvancedControl`). libmpv renders each frame into the
-   offscreen FBO from `platform/gl_stage.rs`; the FBO is sized to the preview
-   percentage of the viewport's physical pixels, then blitted up to fill the
-   whole viewport. `screenshot-sw=no` is used so captures read the full
-   decoded GPU frame; `screenshot-to-file` still writes native resolution.
-2. **Fallback path:** if the WGL/render context cannot be created, fall back to
-   a borderless top-level `STATIC` window (`WS_POPUP`, `WS_EX_TOOLWINDOW`,
-   `WS_EX_NOACTIVATE`, `SS_BLACKRECT`) with `vo=gpu` (D3D11), `wid`, and
-   `screenshot-sw=yes`.
-3. Keep the surface directly *behind* the transparent Tauri window
+1. **Auto/default path (D3D11):** create a borderless top-level `STATIC` window
+   (`WS_POPUP`, `WS_EX_TOOLWINDOW`, `WS_EX_NOACTIVATE`, `SS_BLACKRECT`), set
+   `vo=gpu`, `gpu-api=d3d11`, `screenshot-sw=yes`, and attach it through
+   `wid`. mpv renders directly into that window through Direct3D 11, so
+   hardware decoding (`d3d11va`) and output stay on the GPU. This is the
+   zero-copy path and the Windows default.
+2. **Compatibility path (OpenGL):** create a borderless top-level window with
+   its own WGL context, set `vo=libmpv`, and bind a libmpv `RenderContext`
+   (`AdvancedControl`). libmpv renders directly into the context at the
+   viewport's physical size; there is no offscreen preview FBO or preview
+   percentage. `screenshot-sw=no` uses the render API's GPU readback for
+   captures, which still writes native-resolution frames.
+3. **Selection and fallback:** `EngineConfig.renderPath` is `auto` by default.
+   On Windows, `auto` and `d3d11` try D3D11 first and fall back to WGL if the
+   surface cannot be attached; explicit `opengl` tries WGL first and falls back
+   to D3D11. The fallback is logged and keeps the app usable instead of leaving
+   a blank video area. The persisted `renderPath` is read from `settings.json`
+   in Rust before the surface is created, so the choice applies at next launch.
+4. Keep the surface directly *behind* the transparent Tauri window
    (`SetWindowPos(surface, app_hwnd, ...)`), sized to the app's client area
    (`GetClientRect` + `ClientToScreen`, physical pixels).
-4. Re-sync on `WindowEvent::Resized` / `Moved` / `ScaleFactorChanged` /
-   `Focused(true)`, hide it while minimized, and destroy it on close. Preview
-   percentage changes post a render request to the surface rather than
-   polling from JS.
+5. Re-sync on `WindowEvent::Resized` / `Moved` / `ScaleFactorChanged` /
+   `Focused(true)`, hide it while minimized, and destroy it on close.
 
 The surface cannot be a child of the WebView2 window: Tauri's transparent
 window uses DWM blur-behind, and DWM drops GDI/DXGI child content from that
@@ -104,10 +109,8 @@ as the base child:
 1. make the WebView background transparent,
 2. create a libmpv render context (`MPV_RENDER_API_TYPE_OPENGL`) on the GL
    area's context, with an `eglGetProcAddress`-backed loader,
-3. render into an offscreen FBO sized to the preview percentage of
-   `area.allocated_width/height × scale_factor`, then blit it up to `fbo = 0`
-   (falling back to direct full-size rendering if the GL blit path is
-   unavailable),
+3. render directly into the GL area at `area.allocated_width/height ×
+   scale_factor` (no offscreen FBO or preview scaling),
 4. re-queue draws from the update callback through `glib::MainContext`.
 
 GTK gives the same code path on X11 (GLX/EGL) and Wayland (EGL), so no XID
@@ -139,14 +142,25 @@ React (Zustand) ⇄ invoke() ⇄ Tauri commands ⇄ Arc<MpvEngine> ⇄ libmpv
 
 ## 5. Transport semantics
 
-- **Scrub** (`seek` during drag): `absolute+exact`, audio muted, throttled to
-  ~22 seeks/s from the pointer. Keyframe seeks were faster but skipped whole
-  GOPs, which read as dropped frames while dragging.
-- **Release / jumps**: `absolute+exact` with `hr-seek=yes`; mute restored to the
-  user's previous state.
-- **Frame step**: `frame-step` / `frame-back-step`. Backward stepping across a
-  long GOP re-decodes from the previous keyframe; `demuxer-max-back-bytes` is
-  set to 256 MiB to keep that in memory.
+- **Every seek is exact**, including while dragging the timeline. Keyframe-only
+  `hr-seek=no` scrubbing was tried and removed: it skipped whole GOPs, so the
+  frame under the pointer was not the frame the decoder showed. `seek_scrub`
+  and `seek_exact` both issue `absolute+exact` with `hr-seek=yes`.
+- **Coalescing instead of keyframe skipping:** `playerController.ts` keeps one
+  seek in flight, lets newer targets replace the pending one, and dispatches
+  the latest target after a debounce. `DebounceMode` is `instant` (0 ms),
+  `balanced` (40 ms), `smooth` (80 ms) or `auto`. Auto starts at 24 ms and uses
+  the last measured request→`seeking:false` latency: below 90 ms → 12 ms,
+  below 200 ms → 32 ms, otherwise 64 ms. Releasing the pointer or using a jump
+  shortcut flushes the pending exact target immediately. The frame the user
+  lands on is never a keyframe approximation.
+- **Frame step queue:** `frame-step` / `frame-back-step` commands return
+  quickly and coalesce if issued back-to-back, so the frontend serializes them
+  and waits for the observed `timePos` to change before issuing the next one.
+  The transport shows the pending count. Backward stepping across a long GOP
+  re-decodes from the previous keyframe; the back-buffer is sized by the cache
+  profile (64/128/256 MiB depending on RAM and settings) rather than a fixed
+  256 MiB.
 - **Speed**: 0.25×–4× (validated to 0.1–8 in Rust).
 - **Subtitles**: internal track selection via `sid`, external files via
   `sub-add`, visibility via `sub-visibility`.
@@ -168,19 +182,31 @@ React (Zustand) ⇄ invoke() ⇄ Tauri commands ⇄ Arc<MpvEngine> ⇄ libmpv
 5. Wait until the temp file exists and its size is stable, then rename to the
    final path (same directory, so the rename is atomic).
 
-Preview scaling never touches the decode chain. `engine/preview.rs` maps the
-setting (`auto`, `100`, `80`, `60`) to a percentage; `platform/gl_stage.rs`
-renders libmpv into an RGBA8 FBO at that percentage of the viewport's physical
-pixels and blits the result up to fill the viewport with linear filtering. The
-capture path still calls `screenshot-to-file` at native resolution.
+### Rendering, cache and seeking policy
 
-In **Auto**, the frontend starts at 100% and measures request→`seeking:false`
-latency for seeks initiated by the UI (`playerController.ts` →
-`usePlayerBridge.ts`). Three consecutive seeks slower than 120 ms step the
-percentage down (100 → 80 → 60, with a 1.5 s cooldown); twenty consecutive
-seeks faster than 45 ms step it back up (with a 4 s cooldown). Medium latencies
-reset both streaks, and a new media load resets to 100%. The effective
-percentage is sent with `EngineConfig` (`previewScale` + `previewPercent`).
+Preview scaling and the offscreen preview FBO were removed. The preview is
+rendered at viewport size (D3D11 into the surface window, WGL/GTK GL area at
+physical size); capture stays at native resolution via `screenshot-to-file`.
+
+The performance policy lives in two mirrored places so the frontend can
+explain it and Rust can apply it before the surface exists:
+
+- `src-tauri/src/engine/performance.rs`: `normalize_render_path`,
+  `normalize_cache_profile`, RAM-based `auto_cache_profile`, `CacheBudget`,
+  `apply_persisted_settings` (reads `video-screenshot.settings.v1.playback`
+  from `settings.json`), `total_memory_bytes`, `logical_cpus` and
+  `thumbnail_concurrency`.
+- `src/lib/performance.ts`: matching option lists, normalizers,
+  `CACHE_BUDGETS`, `effectiveCacheProfile`, `cacheBudgetFor`,
+  `thumbnailConcurrencyFor` and `debounceDelayMs`.
+
+Cache profiles: **Low** = 64 MiB forward/back cache, 5 s readahead, 10 s cache;
+**Balanced** = 128 MiB, 10 s, 20 s; **Generous** = 256 MiB, 20 s, 30 s. Auto
+picks Low at ≤8 GiB RAM, Balanced at ≤16 GiB, Generous above that, and
+Balanced when memory is unknown. Thumbnail probes run one at a time on ≤4
+logical CPUs or ≤8 GiB RAM, otherwise two. `apply_engine_config` applies
+`hwdec` and the cache budget live; `renderPath` takes effect on the next
+launch because the surface and `vo` are chosen at startup.
 
 ## 7. Frontend architecture
 
@@ -196,7 +222,7 @@ App
    │  └─ FolderThumbnail (lazy, cached JPEG data URL)
    ├─ VideoSurfaceArea (+ EmptyStage / LoadingStage)
    ├─ TransportBar
-   │  ├─ TimelineScrubber (rAF-throttled, pointer capture, hover time)
+   │  ├─ TimelineScrubber (pointer capture, coalesced exact seeks, hover time)
    │  ├─ PlaybackControls (speed menu)
    │  ├─ TrackControls (subs/audio)
    │  └─ CaptureButtons (raw / with subs)
@@ -302,9 +328,13 @@ dark tile, amber viewfinder corners around a frame with a lens.
   (`video-screenshot.settings.v1`).
 - Output: PNG/JPEG, compression/quality sliders, folder picker, template with
   token chips and live preview, high-bit-depth and colorspace tagging.
-- Performance: preview scale (Auto/100%/80%/60% of the viewport), hardware
-  decoding, short and long seek intervals (seconds), Linux-only safe graphics
-  note. Auto shows the current percentage and the last measured seek latency.
+- Performance: Windows render path (Auto / Direct3D 11 / OpenGL), hardware
+  decoding, cache profile (Auto / Low / Balanced / Generous) with the resolved
+  profile, RAM and budget shown, seek debounce (Auto / Instant / Balanced /
+  Smooth) with the current delay, short/long seek intervals, Linux-only safe
+  graphics note, and runtime info (mpv version, video output, RAM, CPU
+  threads, thumbnail concurrency). Render path changes apply at next launch;
+  the other engine settings apply live.
 - Folder browser: the sidebar's sort key (name, modified, size, duration and
   direction) and layout (single column / two columns) persist in the same
   settings key under `folder`, normalized on load and restored to defaults by
@@ -331,8 +361,20 @@ dark tile, amber viewfinder corners around a frame with a lens.
 ## 11. Validation status and open work
 
 Verified here: TypeScript strict typecheck, Vitest (demo engine + keybinds +
-folder sorting), production Vite build, `cargo check` on Windows, Rust unit
-tests (including folder listing/base64 in `folder.rs`), and the icon pipeline.
+folder sorting + performance policy), production Vite build, `cargo check` on
+Windows, Rust unit tests (including folder listing/base64 in `folder.rs` and
+`engine::performance`), and the icon pipeline. On Windows 11 with real libmpv
+and `test_video.mkv` (HEVC/ASS), the D3D11 Auto path (`vo=gpu`, zero-copy
+`d3d11va`), the explicit OpenGL WGL path (`vo=libmpv`), all cache profiles via
+`apply_engine_config`, and raw/subtitle captures at 3840×1640 were verified
+live. Live seek measurements on this machine were several hundred ms per
+exact 4K HEVC seek (release D3D11 median ~280 ms across target jumps), so
+Auto picks the short debounce; cache profiles are bounds, not a guarantee
+that a long-GOP seek decodes instantly. The coalescing test showed
+`seeking:false` can arrive before the refreshed frame position (about 2–6 ms
+versus ~55 ms for the painted frame), so Auto latency measures mpv's seek
+completion rather than display latency. Frame-step queueing was verified with
+rapid backward/forward steps.
 Folder browsing was checked live on Windows with real libmpv: selecting a
 folder opens the first video by filename, the sidebar shows cached thumbnails
 and probed durations, sorting and the layout toggle work, clicking switches the
