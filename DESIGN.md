@@ -194,7 +194,7 @@ App
    ├─ TopBar (file, folder, metadata, settings/fullscreen)
    ├─ FolderSidebar (when a folder is open; sort + layout controls)
    │  └─ FolderThumbnail (lazy, cached JPEG data URL)
-   ├─ VideoSurfaceArea (+ EmptyStage)
+   ├─ VideoSurfaceArea (+ EmptyStage / LoadingStage)
    ├─ TransportBar
    │  ├─ TimelineScrubber (rAF-throttled, pointer capture, hover time)
    │  ├─ PlaybackControls (speed menu)
@@ -253,6 +253,24 @@ native surface moves atomically with the webview.
   The TopBar, EmptyStage and sidebar header all expose **Open folder** /
   **Open video** so another source can be chosen from the main view.
 
+### Loading states
+
+`openPath` switches the player store to `status: "loading"` (with the pending
+`loadingPath`) before asking libmpv to open the file, and the Media event moves
+it to `ready`. While loading, `VideoSurfaceArea` covers the stage with
+`LoadingStage` — a spinner, pending filename, indeterminate sweep and film
+perforations — instead of the `EmptyStage` greeting. The TopBar shows a pending
+filename pill with skeleton metadata; `TransportBar` shows skeleton timecodes,
+a shimmering timeline, busy play/step controls and skeleton track/capture
+labels with `aria-busy` on the dock. The animation durations stay short so
+switching videos feels like one continuous surface.
+
+For a video launched from a file association, `bootstrap()` resolves the
+startup file before the first React paint and sets `loading` immediately, so
+the greeting never appears ahead of the loading state. The bridge caches the
+`get_startup_file` request; `usePlayerBridge` consumes the same result and
+opens the video after attaching the event channel.
+
 ## 8. Visual design
 
 The look is a dark editing bay lit by a single amber safelight, not a generic
@@ -265,9 +283,9 @@ admin dashboard.
   timecodes, frame numbers, templates and filenames.
 - **Surfaces:** hairline borders, translucent panels with backdrop blur,
   amber reserved for the primary action (capture) and focus.
-- **Motion:** a 120 ms capture flash, toast/drawer entry animations, and a
-  pulsing amber dot for "capturing"; all disabled under
-  `prefers-reduced-motion`.
+- **Motion:** a 120 ms capture flash, toast/drawer entry animations, a subtle
+  skeleton shimmer and amber loading sweep, and a pulsing amber dot for
+  "capturing"; all disabled under `prefers-reduced-motion`.
 - **Empty state:** a centered editorial slate with a film-strip sprocket rule
   and instructions instead of a blank window.
 - **Chrome:** auto-hiding transport dock (pinned while paused, hovering,
@@ -319,6 +337,13 @@ Folder browsing was checked live on Windows with real libmpv: selecting a
 folder opens the first video by filename, the sidebar shows cached thumbnails
 and probed durations, sorting and the layout toggle work, clicking switches the
 video, empty and invalid folders behave, and sort/layout survive a reload.
+The loading state was checked live in WebView2 with a startup file: the first
+paint is `LoadingStage` (no greeting), the trace records loading from 38 ms to
+171 ms with nine skeletons, a loading timeline, `aria-busy` on the transport
+dock and capture buttons, and the ready state follows; the static layout was
+reviewed from a WebView2 screenshot. The stage backdrop is opaque from the
+first frame; only the loading card fades in, so the native surface never shows
+through during a switch.
 
 Not verifiable in this environment, tracked explicitly:
 

@@ -4,6 +4,7 @@ import type { MouseEvent as ReactMouseEvent } from "react";
 
 import EmptyStage from "./EmptyStage";
 import DemoStill from "./DemoStill";
+import LoadingStage from "./LoadingStage";
 import { cn } from "@/components/ui/primitives";
 import { isDemo, setVideoBounds } from "@/lib/bridge";
 import { toggleFullscreen, togglePlayback } from "@/lib/playerController";
@@ -30,8 +31,11 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
 }
 
 export default function VideoSurfaceArea() {
+  const status = usePlayerStore((state) => state.status);
+  const loadingPath = usePlayerStore((state) => state.loadingPath);
   const hasMedia = usePlayerStore((state) => state.status === "ready" && state.media !== null);
   const paused = usePlayerStore((state) => state.paused);
+  const loading = status === "loading";
 
   const [idle, setIdle] = useState(false);
   const [glyph, setGlyph] = useState<GlyphState | null>(null);
@@ -76,6 +80,12 @@ export default function VideoSurfaceArea() {
     },
     [],
   );
+
+  useEffect(() => {
+    if (!loading) return;
+    setGlyph(null);
+    setGlyphVisible(false);
+  }, [loading]);
 
   // The native video surface is a separate OS window behind the transparent
   // webview, so it must track this element's rectangle instead of the window.
@@ -138,7 +148,15 @@ export default function VideoSurfaceArea() {
       onClick={handleClick}
       onDoubleClick={handleDoubleClick}
     >
-      {hasMedia ? isDemo ? <DemoStill /> : null : <EmptyStage />}
+      {loading ? (
+        <LoadingStage path={loadingPath} />
+      ) : hasMedia ? (
+        isDemo ? (
+          <DemoStill />
+        ) : null
+      ) : (
+        <EmptyStage />
+      )}
 
       {glyph ? (
         <span

@@ -63,7 +63,7 @@ function reportError(error: unknown): void {
 }
 
 export async function openPath(path: string): Promise<void> {
-  playerActions.setLoading();
+  playerActions.setLoading(path);
   try {
     await bridge.openMedia(path);
   } catch (error) {

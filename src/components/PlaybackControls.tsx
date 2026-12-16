@@ -43,7 +43,7 @@ export default function PlaybackControls() {
     "disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent";
 
   return (
-    <div className="flex items-center gap-0.5">
+    <div aria-busy={loading} className="flex items-center gap-0.5">
       <Tip label="Back one frame" hint={hint("stepBack")}>
         <IconButton
           label="Step back one frame"
@@ -74,12 +74,14 @@ export default function PlaybackControls() {
         <button
           type="button"
           aria-label={paused ? "Play" : "Pause"}
+          aria-busy={loading || undefined}
           title=""
           disabled={!hasMedia}
           onClick={() => void togglePlayback()}
           className={cn(
             "no-drag relative flex h-11 w-11 items-center justify-center rounded-full bg-[#ece9e3] text-[#0b0d10] transition-[transform,background-color,box-shadow] duration-150 hover:bg-white active:scale-[0.96]",
             !paused && "shadow-[0_0_0_4px_rgba(243,163,58,0.13)]",
+            loading && "ring-4 ring-amber/15",
             "disabled:cursor-not-allowed disabled:hover:bg-[#ece9e3]",
             loading ? "disabled:opacity-80" : "disabled:opacity-40",
           )}

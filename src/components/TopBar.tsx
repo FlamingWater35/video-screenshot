@@ -1,7 +1,7 @@
 import { FilePlus, Folder, FolderOpen, Maximize2, Settings2 } from "lucide-react";
 
-import { IconButton } from "@/components/ui/primitives";
-import { formatFps, formatResolution, truncateMiddle } from "@/lib/format";
+import { IconButton, Skeleton } from "@/components/ui/primitives";
+import { basename, formatFps, formatResolution, truncateMiddle } from "@/lib/format";
 import { displayCombo } from "@/lib/keycombo";
 import {
   loadExternalSubtitle,
@@ -80,6 +80,7 @@ function BrandMark() {
 export default function TopBar() {
   const media = usePlayerStore((state) => state.media);
   const status = usePlayerStore((state) => state.status);
+  const loadingPath = usePlayerStore((state) => state.loadingPath);
   const video = usePlayerStore((state) => state.video);
   const tracks = usePlayerStore((state) => state.tracks);
 
@@ -90,6 +91,8 @@ export default function TopBar() {
   const updateAvailable = useUpdaterStore(selectUpdateAvailable);
 
   const hasMedia = status === "ready" && media !== null;
+  const loading = status === "loading";
+  const pendingFilename = loading && loadingPath ? basename(loadingPath) : null;
   const openHint = hintFor(keybinds, "openFile");
   const settingsHint = hintFor(keybinds, "toggleSettings");
   const fullscreenHint = hintFor(keybinds, "toggleFullscreen");
@@ -149,16 +152,30 @@ export default function TopBar() {
             <span className="hidden lg:inline">Folder</span>
           </button>
 
-          {media ? (
+          {loading || media ? (
             <div className="no-drag pointer-events-auto flex min-w-0 max-w-[320px] items-center">
               <div className="min-w-0 flex-1 overflow-hidden rounded-lg border border-white/5 bg-black/25 px-2.5 py-1.5 backdrop-blur-md">
                 <p
                   className="truncate font-mono text-[0.6875rem] leading-4 text-text/85"
-                  title={media.path}
+                  title={loading ? (loadingPath ?? undefined) : media?.path}
                 >
-                  {truncateMiddle(media.filename, 44)}
+                  {loading
+                    ? (pendingFilename ?? "Loading video…")
+                    : truncateMiddle(media?.filename ?? "", 44)}
                 </p>
-                {metaParts.length > 0 ? (
+                {loading ? (
+                  <div className="mt-1 flex items-center gap-1.5">
+                    <span
+                      aria-hidden="true"
+                      className="h-1 w-1 animate-pulse-amber rounded-full bg-amber"
+                    />
+                    <Skeleton className="h-2 w-20" />
+                    <span aria-hidden="true" className="text-[0.5rem] text-faint/60">
+                      ·
+                    </span>
+                    <Skeleton className="h-2 w-10" />
+                  </div>
+                ) : metaParts.length > 0 ? (
                   <div className="mt-0.5 hidden items-center gap-1.5 font-mono text-[0.625rem] leading-none text-muted sm:flex">
                     {metaParts.map((part, index) => (
                       <span key={`${part}-${index}`} className="flex items-center gap-1.5">

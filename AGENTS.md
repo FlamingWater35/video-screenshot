@@ -112,6 +112,10 @@ docs/screenshots/         README screenshots
 - Reuse `components/ui/primitives.tsx` for buttons, switches, sliders, fields.
 - Keep 60 Hz playback values out of broad subscriptions: leaf components that
   need `timePos` subscribe to it individually.
+- Opening or switching a video sets `status: "loading"` with `loadingPath`;
+  `VideoSurfaceArea` shows `LoadingStage` (never `EmptyStage`), and the top
+  bar, transport dock and its controls render skeleton/busy states. Give any
+  new control a loading state rather than only a disabled state.
 - Icons come from `lucide-react`; the icon set is intentionally small.
 - Folder state lives in `stores/folderStore.ts`; the sidebar reads
   `settingsStore.folderBrowser` for the persisted sort and layout. Duration

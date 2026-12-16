@@ -55,6 +55,8 @@ interface MenuProps {
   /** Current value, rendered in mono next to the icon. */
   value?: ReactNode;
   disabled?: boolean;
+  /** True while the underlying media is loading; keeps the loading skeleton visible. */
+  busy?: boolean;
   /** Amber accent for a non-default state (e.g. speed ≠ 1). */
   active?: boolean;
   width?: number;
@@ -75,6 +77,7 @@ export function Menu({
   text,
   value,
   disabled,
+  busy,
   active,
   width = 264,
   align = "end",
@@ -184,6 +187,7 @@ export function Menu({
         aria-label={label}
         title={label}
         disabled={disabled}
+        aria-busy={busy || undefined}
         onClick={() => setOpen((current) => !current)}
         onKeyDown={onTriggerKeyDown}
         className={cn(
@@ -192,7 +196,9 @@ export function Menu({
             ? "border-amber/35 bg-amber/[0.09] text-text"
             : "border-line/60 bg-white/[0.025] text-muted hover:border-line hover:bg-white/[0.05] hover:text-text",
           disabled &&
+            !busy &&
             "cursor-not-allowed opacity-40 hover:border-line/60 hover:bg-white/[0.025] hover:text-muted",
+          busy && "cursor-progress opacity-75",
         )}
       >
         <span className="flex shrink-0 items-center">{icon}</span>

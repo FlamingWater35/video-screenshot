@@ -94,23 +94,26 @@ export function usePlayerBridge(): void {
       }
     };
 
-    void bridge.attachPlayerChannel(handle).catch((error) => {
-      const described = describeError(error);
-      playerActions.setError(described);
-      useUiStore.getState().pushToast({
-        kind: "error",
-        title: "Could not attach the player",
-        detail: described.message,
-      });
-    });
+    void (async () => {
+      try {
+        await bridge.attachPlayerChannel(handle);
+      } catch (error) {
+        const described = describeError(error);
+        playerActions.setError(described);
+        useUiStore.getState().pushToast({
+          kind: "error",
+          title: "Could not attach the player",
+          detail: described.message,
+        });
+        return;
+      }
 
-    void bridge
-      .getStartupFile()
-      .then((path) => {
-        if (path) return openPath(path);
-        return undefined;
-      })
-      .catch(() => undefined);
+      // Only open the startup file after the channel is live, otherwise the
+      // Media event can be emitted before the frontend is listening and the
+      // loading state would never resolve.
+      const path = await bridge.getStartupFile().catch(() => null);
+      if (path) await openPath(path);
+    })();
 
     return () => {
       bridge.detachPlayerChannel();

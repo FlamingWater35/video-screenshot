@@ -60,6 +60,10 @@ export function Kbd({ children }: { children: ReactNode }) {
   return <span className="keycap">{children}</span>;
 }
 
+export function Skeleton({ className }: { className?: string }) {
+  return <span aria-hidden="true" className={cn("skeleton align-middle", className)} />;
+}
+
 interface SwitchProps {
   checked: boolean;
   onChange: (next: boolean) => void;

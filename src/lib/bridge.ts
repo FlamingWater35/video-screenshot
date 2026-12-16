@@ -290,10 +290,13 @@ export async function applyEngineConfig(config: EngineConfig): Promise<void> {
   await invoke("apply_engine_config", { config });
 }
 
+let startupFileRequest: Promise<string | null> | null = null;
+
 export async function getStartupFile(): Promise<string | null> {
   if (isDemo) return null;
   guardTauri();
-  return invoke<string | null>("get_startup_file");
+  startupFileRequest ??= invoke<string | null>("get_startup_file");
+  return startupFileRequest;
 }
 
 export async function revealItem(path: string): Promise<void> {

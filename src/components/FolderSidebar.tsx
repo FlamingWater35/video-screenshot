@@ -55,7 +55,10 @@ export default function FolderSidebar() {
   const layout = useSettingsStore((state) => state.folderBrowser.layout);
   const setFolderSort = useSettingsStore((state) => state.setFolderSort);
   const setFolderLayout = useSettingsStore((state) => state.setFolderLayout);
-  const activePath = usePlayerStore((state) => state.media?.path ?? null);
+  const status = usePlayerStore((state) => state.status);
+  const mediaPath = usePlayerStore((state) => state.media?.path ?? null);
+  const loadingPath = usePlayerStore((state) => state.loadingPath);
+  const activePath = status === "loading" && loadingPath ? loadingPath : mediaPath;
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const sortedEntries = useMemo(

@@ -1,6 +1,7 @@
-import { enableDemoFallback, getRuntimeInfo, isDemo } from "./bridge";
+import { enableDemoFallback, getRuntimeInfo, getStartupFile, isDemo } from "./bridge";
 import { loadPersistedSettings } from "./settings-storage";
 import type { RuntimeInfo } from "./types";
+import { playerActions } from "@/stores/playerStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 
 const FALLBACK_DIRECTORY =
@@ -25,12 +26,13 @@ function fallbackRuntime(): RuntimeInfo {
  * flashes the placeholder output directory.
  */
 export async function bootstrap(): Promise<void> {
-  const [runtime, persisted] = await Promise.all([
+  const [runtime, persisted, startupFile] = await Promise.all([
     getRuntimeInfo().catch((error) => {
       console.warn("Runtime info unavailable, using browser defaults", error);
       return fallbackRuntime();
     }),
     loadPersistedSettings(),
+    getStartupFile().catch(() => null),
   ]);
 
   if (runtime.demo && !isDemo) {
@@ -38,4 +40,9 @@ export async function bootstrap(): Promise<void> {
   }
 
   useSettingsStore.getState().hydrate(runtime, persisted);
+
+  // If the app was launched from a file association, paint the loading view on
+  // the very first frame instead of flashing the greeting before the bridge
+  // opens the video.
+  if (startupFile) playerActions.setLoading(startupFile);
 }

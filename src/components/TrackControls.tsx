@@ -9,7 +9,7 @@
 import { AudioLines, FolderOpen, Subtitles } from "lucide-react";
 
 import { Menu, MenuItem, MenuSeparator } from "@/components/transport/chrome";
-import { cn } from "@/components/ui/primitives";
+import { Skeleton, cn } from "@/components/ui/primitives";
 import {
   loadExternalSubtitle,
   selectAudioTrack,
@@ -47,6 +47,7 @@ function Badge({ children, tone = "muted" }: { children: string; tone?: "muted" 
 export default function TrackControls() {
   const tracks = usePlayerStore((state) => state.tracks);
   const subtitleVisible = usePlayerStore((state) => state.subtitleVisible);
+  const loading = usePlayerStore((state) => state.status === "loading");
   const hasMedia = usePlayerStore((state) => state.status === "ready" && state.media !== null);
 
   const subtitleTracks = tracks.filter((track) => track.kind === "sub");
@@ -78,17 +79,22 @@ export default function TrackControls() {
         text="Subs"
         icon={<Subtitles size={14} strokeWidth={1.75} />}
         value={
-          <span
-            className={cn(
-              "timecode text-[0.625rem] tracking-[0.06em]",
-              subtitlesOff ? "text-faint" : "text-text",
-            )}
-          >
-            {subtitleValue}
-          </span>
+          loading ? (
+            <Skeleton className="h-2.5 w-6" />
+          ) : (
+            <span
+              className={cn(
+                "timecode text-[0.625rem] tracking-[0.06em]",
+                subtitlesOff ? "text-faint" : "text-text",
+              )}
+            >
+              {subtitleValue}
+            </span>
+          )
         }
-        active={!subtitlesOff}
+        active={!loading && !subtitlesOff}
         disabled={!hasMedia}
+        busy={loading}
         width={304}
       >
         {(close) => (
@@ -149,10 +155,17 @@ export default function TrackControls() {
         text="Audio"
         icon={<AudioLines size={14} strokeWidth={1.75} />}
         value={
-          <span className="timecode text-[0.625rem] tracking-[0.06em] text-text">{audioValue}</span>
+          loading ? (
+            <Skeleton className="h-2.5 w-5" />
+          ) : (
+            <span className="timecode text-[0.625rem] tracking-[0.06em] text-text">
+              {audioValue}
+            </span>
+          )
         }
         active={false}
         disabled={!hasMedia || audioTracks.length === 0}
+        busy={loading}
         width={304}
       >
         {(close) => (

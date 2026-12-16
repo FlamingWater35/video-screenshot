@@ -35,6 +35,7 @@ export default function TimelineScrubber() {
   );
 
   const ready = status === "ready" && duration > 0;
+  const loading = status === "loading";
   const trackRef = useRef<HTMLDivElement | null>(null);
   const rafRef = useRef<number | null>(null);
   const pendingRef = useRef(0);
@@ -99,6 +100,12 @@ export default function TimelineScrubber() {
     [],
   );
 
+  useEffect(() => {
+    if (!loading) return;
+    setHover(null);
+    setPreview(null);
+  }, [loading]);
+
   const clampToStore = useCallback((seconds: number): number => {
     const max = usePlayerStore.getState().duration;
     return clamp(seconds, 0, max > 0 ? max : 0);
@@ -155,6 +162,35 @@ export default function TimelineScrubber() {
   const frame = fps ? frameAt(position, fps) : null;
   const tooltipFrame = hover && fps ? frameAt(hover.seconds, fps) : null;
 
+  if (loading) {
+    return (
+      <div
+        role="progressbar"
+        aria-label="Loading video timeline"
+        aria-busy="true"
+        className="relative flex h-[26px] w-full cursor-progress touch-none select-none items-center"
+      >
+        <div
+          aria-hidden
+          className="relative h-[3px] w-full overflow-hidden rounded-full bg-white/[0.14]"
+        >
+          <div className="absolute inset-y-0 left-0 w-2/5 animate-loading-sweep rounded-full bg-gradient-to-r from-transparent via-amber/90 to-transparent" />
+        </div>
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0 top-[4px] flex items-start justify-between opacity-30"
+        >
+          {Array.from({ length: TICK_COUNT }, (_, index) => (
+            <span
+              key={index}
+              className={cn("w-px bg-white/20", index % 5 === 0 ? "h-[5px]" : "h-[3px]")}
+            />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       ref={trackRef}
@@ -180,7 +216,6 @@ export default function TimelineScrubber() {
       className={cn(
         "group/scrub relative flex h-[26px] w-full touch-none select-none items-center rounded-full",
         ready ? "cursor-pointer" : "cursor-default",
-        status === "loading" && "cursor-progress",
       )}
     >
       <div

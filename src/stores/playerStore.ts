@@ -17,6 +17,8 @@ interface PlayerStore {
   error: PlayerError | null;
   capturing: boolean;
   subtitleVisible: boolean;
+  /** Path of the video being opened, while status is "loading". */
+  loadingPath: string | null;
   /** Percentage currently selected by the auto preview monitor. */
   autoPreviewPercent: PreviewPercent;
   /** Last measured request→completion seek latency, for the settings panel. */
@@ -36,6 +38,7 @@ const initial: PlayerStore = {
   error: null,
   capturing: false,
   subtitleVisible: true,
+  loadingPath: null,
   autoPreviewPercent: 100,
   seekLatencyMs: null,
 };
@@ -47,12 +50,18 @@ export const playerActions = {
     usePlayerStore.setState({ ...initial });
   },
 
-  setLoading(): void {
-    usePlayerStore.setState({ status: "loading", error: null });
+  setLoading(path: string | null = null): void {
+    usePlayerStore.setState({
+      status: "loading",
+      error: null,
+      loadingPath: path,
+      paused: true,
+      seeking: false,
+    });
   },
 
   setError(error: PlayerError): void {
-    usePlayerStore.setState({ status: "error", error, paused: true });
+    usePlayerStore.setState({ status: "error", error, paused: true, loadingPath: null });
   },
 
   setMedia(media: MediaInfo): void {
@@ -64,6 +73,7 @@ export const playerActions = {
       paused: true,
       timePos: 0,
       capturing: false,
+      loadingPath: null,
     });
   },
 
