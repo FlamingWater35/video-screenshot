@@ -20,3 +20,5 @@ pub fn set_bounds(
 }
 
 pub fn refresh_preview() {}
+
+pub fn teardown() {}

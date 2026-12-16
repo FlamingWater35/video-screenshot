@@ -100,12 +100,21 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while building the video screenshot application")
-        .run(|app, event| {
-            if matches!(event, tauri::RunEvent::Exit) {
+        .run(|app, event| match event {
+            // Destroy the native video surface before Tauri tears the app down.
+            // Programmatic exits (e.g. the updater) do not always emit the
+            // window `Destroyed` event, and a surviving GL surface keeps the
+            // process (and the executable lock) alive.
+            tauri::RunEvent::ExitRequested { .. } => {
+                platform::teardown();
+            }
+            tauri::RunEvent::Exit => {
+                platform::teardown();
                 if let Some(state) = app.try_state::<AppState>() {
                     state.shutdown();
                 }
             }
+            _ => {}
         });
 }
 

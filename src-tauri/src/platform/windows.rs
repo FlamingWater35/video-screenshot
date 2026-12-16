@@ -330,6 +330,21 @@ pub fn refresh_preview() {
     }
 }
 
+/// Destroys the native video surface and releases its GL/libmpv render context.
+///
+/// Must run on the thread that created the WGL context (the Tauri main
+/// thread). Safe to call repeatedly: the surface is taken out of the global
+/// slot first, so a later `WindowEvent::Destroyed` is a no-op.
+pub fn teardown() {
+    let surface = SURFACE.lock().ok().and_then(|mut slot| slot.take());
+    if let Some(surface) = surface {
+        unsafe {
+            destroy_render_state(surface);
+            DestroyWindow(surface);
+        }
+    }
+}
+
 fn install_events(window: &WebviewWindow, parent: Hwnd, surface: Hwnd) {
     let app_window = window.clone();
     window.on_window_event(move |event| match event {
@@ -343,13 +358,7 @@ fn install_events(window: &WebviewWindow, parent: Hwnd, surface: Hwnd) {
             // Focusing the app raises it; put the video straight back behind.
             sync_surface(&app_window, parent, surface);
         }
-        WindowEvent::Destroyed => unsafe {
-            destroy_render_state(surface);
-            DestroyWindow(surface);
-            if let Ok(mut slot) = SURFACE.lock() {
-                *slot = None;
-            }
-        },
+        WindowEvent::Destroyed => teardown(),
         _ => {}
     });
 }

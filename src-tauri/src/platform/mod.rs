@@ -13,10 +13,10 @@ pub mod windows;
 pub mod unsupported;
 
 #[cfg(target_os = "windows")]
-pub use windows::{attach, refresh_preview, set_bounds};
+pub use windows::{attach, refresh_preview, set_bounds, teardown};
 
 #[cfg(target_os = "linux")]
-pub use linux::{attach, refresh_preview, set_bounds};
+pub use linux::{attach, refresh_preview, set_bounds, teardown};
 
 #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-pub use unsupported::{attach, refresh_preview, set_bounds};
+pub use unsupported::{attach, refresh_preview, set_bounds, teardown};

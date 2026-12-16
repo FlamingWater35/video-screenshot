@@ -281,3 +281,6 @@ pub fn refresh_preview() {
         });
     });
 }
+
+/// The GTK overlay is owned by the window and cleaned up with it.
+pub fn teardown() {}
