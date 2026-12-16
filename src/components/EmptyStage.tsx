@@ -2,7 +2,7 @@ import { FolderOpen } from "lucide-react";
 
 import { Kbd } from "@/components/ui/primitives";
 import { displayCombo } from "@/lib/keycombo";
-import { openVideoDialog } from "@/lib/playerController";
+import { openFolderDialog, openVideoDialog } from "@/lib/playerController";
 import { useSettingsStore } from "@/stores/settingsStore";
 
 const FEATURE_NOTES = ["Native resolution", "ASS · PGS · SRT", "VFR-safe timestamps"];
@@ -84,6 +84,15 @@ export default function EmptyStage() {
               >
                 <FolderOpen size={15} strokeWidth={2} aria-hidden="true" />
                 Open a video
+              </button>
+              <button
+                type="button"
+                aria-label="Open a folder"
+                onClick={() => void openFolderDialog()}
+                className="btn btn-ghost no-drag h-10 gap-2 px-4 text-[0.8125rem]"
+              >
+                <FolderOpen size={15} strokeWidth={1.8} aria-hidden="true" />
+                Open a folder
               </button>
               <span className="flex items-center gap-2 text-[0.75rem] text-faint">
                 <span className="h-3 w-px bg-line/80" aria-hidden="true" />

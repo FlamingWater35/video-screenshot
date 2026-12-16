@@ -39,6 +39,37 @@ export interface MediaInfo {
   isVfr: boolean;
 }
 
+export interface VideoEntry {
+  path: string;
+  filename: string;
+  sizeBytes: number;
+  /** File modification time in Unix milliseconds. */
+  modifiedMs: number;
+}
+
+export interface VideoThumbnail {
+  dataUrl: string;
+  durationSec: number | null;
+}
+
+export type FolderSort =
+  | "name-asc"
+  | "name-desc"
+  | "modified-desc"
+  | "modified-asc"
+  | "size-desc"
+  | "size-asc"
+  | "duration-desc"
+  | "duration-asc";
+
+/** `single` is a one-column horizontal rail; `double` is a two-column grid. */
+export type FolderLayout = "single" | "double";
+
+export interface FolderBrowserSettings {
+  sort: FolderSort;
+  layout: FolderLayout;
+}
+
 export type CaptureMode = "raw" | "subs";
 
 export interface CaptureResult {

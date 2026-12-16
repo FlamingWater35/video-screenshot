@@ -10,7 +10,13 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 
-import { DEMO_MEDIA_PATH, demoEngine } from "./demo-engine";
+import {
+  DEMO_FOLDER_PATH,
+  DEMO_MEDIA_PATH,
+  demoEngine,
+  demoFolderVideos,
+  demoThumbnail,
+} from "./demo-engine";
 import type {
   AppPlatform,
   CaptureOptions,
@@ -21,6 +27,8 @@ import type {
   UpdateCheck,
   UpdateDownload,
   UpdateProgress,
+  VideoEntry,
+  VideoThumbnail,
 } from "./types";
 import { SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS } from "./types";
 
@@ -102,6 +110,29 @@ export async function pickVideoFile(): Promise<string | null> {
     filters: [{ name: "Video", extensions: [...VIDEO_EXTENSIONS] }],
   });
   return typeof selected === "string" ? selected : null;
+}
+
+export async function pickVideoFolder(current?: string): Promise<string | null> {
+  if (isDemo) return DEMO_FOLDER_PATH;
+  const selected = await open({
+    directory: true,
+    multiple: false,
+    defaultPath: current,
+    title: "Open folder",
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function listFolderVideos(folder: string): Promise<VideoEntry[]> {
+  if (isDemo) return demoFolderVideos();
+  guardTauri();
+  return invoke<VideoEntry[]>("list_folder_videos", { folder });
+}
+
+export async function getVideoThumbnail(path: string): Promise<VideoThumbnail> {
+  if (isDemo) return demoThumbnail(path);
+  guardTauri();
+  return invoke<VideoThumbnail>("get_video_thumbnail", { path });
 }
 
 export async function pickSubtitleFile(): Promise<string | null> {

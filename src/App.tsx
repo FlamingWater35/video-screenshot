@@ -25,7 +25,8 @@ function useSettingsPersistence(): void {
       if (
         state.output === previous.output &&
         state.playback === previous.playback &&
-        state.keybinds === previous.keybinds
+        state.keybinds === previous.keybinds &&
+        state.folderBrowser === previous.folderBrowser
       ) {
         return;
       }
@@ -35,6 +36,7 @@ function useSettingsPersistence(): void {
           output: state.output,
           playback: state.playback,
           keybinds: state.keybinds,
+          folder: state.folderBrowser,
         });
       }, 350);
     });

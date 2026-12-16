@@ -1,5 +1,7 @@
 import * as bridge from "./bridge";
+import { firstVideoByName } from "./folder-browser";
 import type { PlayerError } from "./types";
+import { folderActions, useFolderStore } from "@/stores/folderStore";
 import { playerActions, usePlayerStore } from "@/stores/playerStore";
 import { buildCaptureOptions, useSettingsStore } from "@/stores/settingsStore";
 import { useUiStore } from "@/stores/uiStore";
@@ -7,6 +9,10 @@ import { useUiStore } from "@/stores/uiStore";
 let exactTimer: number | null = null;
 let pendingExact: number | null = null;
 let seekRequestedAt: number | null = null;
+const THUMBNAIL_CONCURRENCY = 2;
+const thumbnailQueue: string[] = [];
+const thumbnailQueued = new Set<string>();
+const thumbnailInFlight = new Set<string>();
 
 /**
  * Marks the moment a seek was sent to the engine. `usePlayerBridge` consumes it
@@ -72,6 +78,96 @@ export async function openVideoDialog(): Promise<void> {
   } catch (error) {
     reportError(error);
   }
+}
+
+export async function openFolderDialog(): Promise<void> {
+  try {
+    const current = useFolderStore.getState().folder ?? undefined;
+    const folder = await bridge.pickVideoFolder(current);
+    if (folder) await openFolderPath(folder);
+  } catch (error) {
+    const described = describeError(error);
+    useUiStore.getState().pushToast({
+      kind: "error",
+      title: "Could not open folder",
+      detail: described.message,
+    });
+  }
+}
+
+export async function openFolderPath(folder: string): Promise<void> {
+  const requestId = folderActions.beginLoad();
+  resetThumbnailQueue();
+  try {
+    const entries = await bridge.listFolderVideos(folder);
+    if (!folderActions.isCurrent(requestId)) return;
+    resetThumbnailQueue();
+    if (!folderActions.finishLoad(requestId, folder, entries)) return;
+    const first = firstVideoByName(entries);
+    if (!first) {
+      useUiStore.getState().pushToast({
+        kind: "info",
+        title: "No videos in this folder",
+        detail: folder,
+      });
+      return;
+    }
+    await openPath(first.path);
+  } catch (error) {
+    if (!folderActions.isCurrent(requestId)) return;
+    const described = describeError(error);
+    folderActions.failLoad(requestId, described.message);
+    useUiStore.getState().pushToast({
+      kind: "error",
+      title: "Could not open folder",
+      detail: described.message,
+    });
+  }
+}
+
+function resetThumbnailQueue(): void {
+  thumbnailQueue.length = 0;
+  thumbnailQueued.clear();
+}
+
+function pumpThumbnailQueue(): void {
+  while (thumbnailInFlight.size < THUMBNAIL_CONCURRENCY && thumbnailQueue.length > 0) {
+    const path = thumbnailQueue.shift();
+    if (!path) break;
+    thumbnailQueued.delete(path);
+    const state = useFolderStore.getState();
+    if (!state.entries.some((entry) => entry.path === path)) continue;
+    thumbnailInFlight.add(path);
+    folderActions.setThumbnailLoading(path);
+    void bridge
+      .getVideoThumbnail(path)
+      .then((result) => {
+        folderActions.setThumbnailSuccess(path, result.dataUrl, result.durationSec);
+      })
+      .catch(() => {
+        folderActions.setThumbnailError(path);
+      })
+      .finally(() => {
+        thumbnailInFlight.delete(path);
+        pumpThumbnailQueue();
+      });
+  }
+}
+
+/** Queues a thumbnail request (at most two mpv probes run at once). */
+export function requestThumbnail(path: string): void {
+  const state = useFolderStore.getState();
+  if (!state.entries.some((entry) => entry.path === path)) return;
+  if (state.thumbnails[path] || thumbnailQueued.has(path) || thumbnailInFlight.has(path)) {
+    return;
+  }
+  thumbnailQueue.push(path);
+  thumbnailQueued.add(path);
+  pumpThumbnailQueue();
+}
+
+export function requestThumbnails(paths: readonly string[]): void {
+  for (const path of paths) requestThumbnail(path);
 }
 
 export async function loadExternalSubtitle(): Promise<void> {

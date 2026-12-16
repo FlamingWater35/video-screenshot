@@ -1,11 +1,19 @@
 import { create } from "zustand";
 
+import {
+  DEFAULT_FOLDER_BROWSER,
+  normalizeFolderLayout,
+  normalizeFolderSort,
+} from "@/lib/folder-browser";
 import { normalizeCombo } from "@/lib/keycombo";
 import { normalizePreviewScale } from "@/lib/preview-scale";
 import type {
   ActionId,
   AppPlatform,
   CaptureOptions,
+  FolderBrowserSettings,
+  FolderLayout,
+  FolderSort,
   KeybindMap,
   OutputFormat,
   OutputSettings,
@@ -21,6 +29,7 @@ export interface PersistedSettings {
   output?: Partial<OutputSettings>;
   playback?: Partial<PlaybackSettings>;
   keybinds?: Partial<KeybindMap>;
+  folder?: Partial<FolderBrowserSettings>;
 }
 
 interface SettingsStore {
@@ -31,6 +40,7 @@ interface SettingsStore {
   output: OutputSettings;
   playback: PlaybackSettings;
   keybinds: KeybindMap;
+  folderBrowser: FolderBrowserSettings;
   drawerOpen: boolean;
   activeTab: SettingsTab;
   capturingAction: ActionId | null;
@@ -41,6 +51,8 @@ interface SettingsStore {
   updatePlayback: (patch: Partial<PlaybackSettings>) => void;
   setFormat: (format: OutputFormat) => void;
   setPreviewScale: (scale: PreviewScale) => void;
+  setFolderSort: (sort: FolderSort) => void;
+  setFolderLayout: (layout: FolderLayout) => void;
   setDrawerOpen: (open: boolean) => void;
   toggleDrawer: () => void;
   setActiveTab: (tab: SettingsTab) => void;
@@ -88,6 +100,7 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
   output: defaultOutput(""),
   playback: { ...defaultPlayback },
   keybinds: mergeKeybinds(),
+  folderBrowser: { ...DEFAULT_FOLDER_BROWSER },
   drawerOpen: false,
   activeTab: "output",
   capturingAction: null,
@@ -107,6 +120,10 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
         previewScale: normalizePreviewScale(persisted?.playback?.previewScale),
       },
       keybinds: mergeKeybinds(persisted?.keybinds),
+      folderBrowser: {
+        sort: normalizeFolderSort(persisted?.folder?.sort),
+        layout: normalizeFolderLayout(persisted?.folder?.layout),
+      },
       capturingAction: null,
       keybindError: null,
     });
@@ -117,6 +134,9 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
   setFormat: (format) => set((state) => ({ output: { ...state.output, format } })),
   setPreviewScale: (previewScale) =>
     set((state) => ({ playback: { ...state.playback, previewScale } })),
+  setFolderSort: (sort) => set((state) => ({ folderBrowser: { ...state.folderBrowser, sort } })),
+  setFolderLayout: (layout) =>
+    set((state) => ({ folderBrowser: { ...state.folderBrowser, layout } })),
   setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
   toggleDrawer: () => set((state) => ({ drawerOpen: !state.drawerOpen })),
   setActiveTab: (activeTab) => set({ activeTab }),
@@ -156,6 +176,7 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
       output: defaultOutput(state.runtime?.defaultOutputDir ?? ""),
       playback: { ...defaultPlayback },
       keybinds: mergeKeybinds(),
+      folderBrowser: { ...DEFAULT_FOLDER_BROWSER },
       keybindError: null,
     })),
 }));

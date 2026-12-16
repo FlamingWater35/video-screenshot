@@ -129,7 +129,7 @@ export default function VideoSurfaceArea() {
     <div
       ref={stageRef}
       className={cn(
-        "relative z-10 min-h-0 flex-1",
+        "relative z-10 min-h-0 min-w-0 flex-1",
         // Without a native surface (demo transport) the stage must paint its
         // own background or the transparent window would show the desktop.
         isDemo && "bg-void",

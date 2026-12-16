@@ -1,9 +1,14 @@
-import { FilePlus, FolderOpen, Maximize2, Settings2 } from "lucide-react";
+import { FilePlus, Folder, FolderOpen, Maximize2, Settings2 } from "lucide-react";
 
 import { IconButton } from "@/components/ui/primitives";
 import { formatFps, formatResolution, truncateMiddle } from "@/lib/format";
 import { displayCombo } from "@/lib/keycombo";
-import { loadExternalSubtitle, openVideoDialog, toggleFullscreen } from "@/lib/playerController";
+import {
+  loadExternalSubtitle,
+  openFolderDialog,
+  openVideoDialog,
+  toggleFullscreen,
+} from "@/lib/playerController";
 import type { ActionId, KeybindMap } from "@/lib/types";
 import { usePlayerStore } from "@/stores/playerStore";
 import { useSettingsStore } from "@/stores/settingsStore";
@@ -132,6 +137,16 @@ export default function TopBar() {
           >
             <FolderOpen size={14} strokeWidth={1.9} aria-hidden="true" />
             <span className="hidden md:inline">Open</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Open folder"
+            title="Open folder"
+            onClick={() => void openFolderDialog()}
+            className="btn btn-ghost no-drag pointer-events-auto h-8 shrink-0 gap-2 px-2.5 text-[0.75rem]"
+          >
+            <Folder size={14} strokeWidth={1.9} aria-hidden="true" />
+            <span className="hidden lg:inline">Folder</span>
           </button>
 
           {media ? (

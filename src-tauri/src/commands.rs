@@ -4,13 +4,17 @@
 //! the two files in lock-step; a mismatch only shows up at runtime as a
 //! rejected invoke.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 
 use crate::error::AppError;
-use crate::ipc::{CaptureOptions, CaptureResult, EngineConfig, PlayerEvent, RuntimeInfo};
+use crate::ipc::{
+    CaptureOptions, CaptureResult, EngineConfig, PlayerEvent, RuntimeInfo, VideoEntry,
+    VideoThumbnail,
+};
 use crate::state::AppState;
 use crate::updater::{UpdateCheck, UpdateDownload, UpdateProgress};
 
@@ -22,6 +26,29 @@ pub fn get_runtime_info(state: State<'_, AppState>) -> RuntimeInfo {
 #[tauri::command]
 pub fn get_startup_file() -> Option<String> {
     crate::startup_file()
+}
+
+#[tauri::command]
+pub fn list_folder_videos(folder: String) -> Result<Vec<VideoEntry>, AppError> {
+    crate::folder::list_videos(Path::new(&folder))
+}
+
+#[tauri::command]
+pub async fn get_video_thumbnail(app: AppHandle, path: String) -> Result<VideoThumbnail, AppError> {
+    let cache_dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|error| {
+            AppError::Internal(format!(
+                "cannot resolve the thumbnail cache directory: {error}"
+            ))
+        })?
+        .join("thumbnails");
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::folder::thumbnail(&cache_dir, Path::new(&path))
+    })
+    .await
+    .map_err(|error| AppError::Internal(format!("thumbnail task failed: {error}")))?
 }
 
 #[tauri::command]

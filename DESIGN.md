@@ -191,7 +191,9 @@ App
 ├─ useSettingsPersistence (debounced save)
 ├─ useHotkeys (keybind dispatcher, input guard)
 └─ AppShell
-   ├─ TopBar (file, metadata, settings/fullscreen)
+   ├─ TopBar (file, folder, metadata, settings/fullscreen)
+   ├─ FolderSidebar (when a folder is open; sort + layout controls)
+   │  └─ FolderThumbnail (lazy, cached JPEG data URL)
    ├─ VideoSurfaceArea (+ EmptyStage)
    ├─ TransportBar
    │  ├─ TimelineScrubber (rAF-throttled, pointer capture, hover time)
@@ -204,9 +206,52 @@ App
 ```
 
 Stores are split by update frequency: `playerStore` (hot), `settingsStore`
-(persisted), `uiStore` (toasts/flash). `lib/bridge.ts` is the only module that
-touches Tauri APIs; in a browser it routes to `demoEngine`, which mirrors the
-native event stream.
+(persisted), `uiStore` (toasts/flash), and `folderStore` (the current folder
+listing, thumbnail states and probed durations). `lib/bridge.ts` is the only
+module that touches Tauri APIs; in a browser it routes to `demoEngine`, which
+mirrors the native event stream and supplies an in-memory demo folder with SVG
+thumbnails.
+
+### Folder browser
+
+The sidebar is an ordinary flex sibling of `VideoSurfaceArea`, so it shrinks
+the video area instead of covering it. On Windows that changes the element
+rectangle, the existing `ResizeObserver` calls `set_video_bounds`, and the
+native surface moves atomically with the webview.
+
+- **Listing.** `list_folder_videos(folder)` in `src-tauri/src/folder.rs` accepts
+  only directories, reads immediate child files (no recursion), filters by the
+  shared `VIDEO_EXTENSIONS` list case-insensitively, and returns
+  `{ path, filename, sizeBytes, modifiedMs }`. The backend returns name order;
+  all visible ordering is done in `lib/folder-browser.ts` with a natural
+  `Intl.Collator`.
+- **Opening.** `openFolderPath` validates and lists via a monotonic request id
+  so a slow scan cannot overwrite a newer folder. On success the sidebar shows
+  the folder (including an empty state) and the first video by filename A–Z
+  opens paused; the active sort only determines sidebar order. An empty folder
+  leaves the current video playing while showing **No videos in this folder**.
+  An invalid path fails without replacing the previous sidebar.
+- **Sorting and layout.** `name` (A–Z/Z–A), `modified` (newest/oldest), `size`
+  (largest/smallest) and `duration` (longest/shortest) are available. Entries
+  with an unknown duration sort after known ones. Layout toggles between a
+  single column of horizontal rows and a two-column thumbnail grid. Both
+  preferences are saved under `settingsStore.folderBrowser` /
+  `PersistedSettings.folder`.
+- **Thumbnails.** A separate short-lived headless libmpv instance (never the
+  playback engine) loads the file paused, seeks to min(10% of duration, 30 s),
+  applies `vf=scale=320:-2`, and writes a JPEG (`screenshot-sw=yes`, quality
+  75) using a temp file + rename. The cache key is SHA-256 of path, byte size
+  and modification time; the JPEG plus a small JSON sidecar holding duration
+  live in the app cache directory's `thumbnails` folder. Results cross IPC as a
+  `data:image/jpeg;base64,…` URL; the webview never sees full-resolution
+  frames.
+- **Work scheduling.** `FolderThumbnail` requests on `IntersectionObserver`
+  visibility; `FolderSidebar` requests all entries only when sorting by
+  duration. `playerController.ts` keeps a deduplicated queue limited to two
+  concurrent probes, and stale results are ignored if their path is no longer
+  in the folder. Clicking any tile calls the same `openPath` as a file picker.
+  The TopBar, EmptyStage and sidebar header all expose **Open folder** /
+  **Open video** so another source can be chosen from the main view.
 
 ## 8. Visual design
 
@@ -242,6 +287,10 @@ dark tile, amber viewfinder corners around a frame with a lens.
 - Performance: preview scale (Auto/100%/80%/60% of the viewport), hardware
   decoding, short and long seek intervals (seconds), Linux-only safe graphics
   note. Auto shows the current percentage and the last measured seek latency.
+- Folder browser: the sidebar's sort key (name, modified, size, duration and
+  direction) and layout (single column / two columns) persist in the same
+  settings key under `folder`, normalized on load and restored to defaults by
+  Reset all.
 - Keybinds: canonical combos built from `event.key` (layout-aware), letters
   keep their case (`s` ≠ `S`), named keys get `Shift+`, modifiers ordered
   `Ctrl+Alt+Meta`. Duplicate detection, per-action reset and global reset.
@@ -263,9 +312,13 @@ dark tile, amber viewfinder corners around a frame with a lens.
 
 ## 11. Validation status and open work
 
-Verified here: TypeScript strict typecheck, Vitest (demo engine + keybinds),
-production Vite build, `cargo check` on Windows, `capture-naming` unit tests,
-and the icon pipeline.
+Verified here: TypeScript strict typecheck, Vitest (demo engine + keybinds +
+folder sorting), production Vite build, `cargo check` on Windows, Rust unit
+tests (including folder listing/base64 in `folder.rs`), and the icon pipeline.
+Folder browsing was checked live on Windows with real libmpv: selecting a
+folder opens the first video by filename, the sidebar shows cached thumbnails
+and probed durations, sorting and the layout toggle work, clicking switches the
+video, empty and invalid folders behave, and sort/layout survive a reload.
 
 Not verifiable in this environment, tracked explicitly:
 
@@ -273,7 +326,9 @@ Not verifiable in this environment, tracked explicitly:
    Xvfb; what remains is the video surface itself, which must be checked on a
    physical X11 and Wayland session with a GPU: video appears above the
    backdrop, no blank NV12 frame, resize is smooth, drawer blur still
-   composites, NVIDIA fallback works.
+   composites, NVIDIA fallback works. The folder sidebar is rendered as a solid
+   panel over the GTK overlay; its geometry/thumbnail path still needs a
+   physical Linux session check.
 2. **Windows end-to-end with real libmpv** — verified locally with
    `test_video.mkv` (HEVC/ASS): playback, exact seeking, pause and capture.
    Still worth repeating on an HDR display for tone mapping and on a PGS rip
@@ -282,7 +337,9 @@ Not verifiable in this environment, tracked explicitly:
    from the release workflow. The Windows silent install path and the GPL vs
    LGPL libmpv licensing review still need a manual pass.
 4. Pixel-level visual review on a real webview; component tests cover
-   behaviour, not rendering.
+   behaviour, not rendering. Folder sidebar thumbnails were reviewed in the
+   WebView2 UI, while the native video window is a separate surface that
+   ordinary window capture tools do not composite.
 
 ## 12. In-app updater
 

@@ -86,6 +86,12 @@ second `ffmpeg -ss`.
 - **A usable workbench**: drag and drop, subtitle/audio track pickers, external
   subtitle loading, variable speed, collapsible settings, remappable shortcuts
   and toast feedback with a one-click **Show in folder**.
+- **Folder browser**: open a folder and the app starts on its first video by
+  filename, with a left sidebar of every video in that folder. Thumbnails and
+  durations are generated in the background and cached; sort by name, modified
+  date, size or duration, switch between a single-column rail and a two-column
+  grid, and click any tile to play it. Opening another video or folder stays
+  one click away in the top bar and sidebar.
 - **Saved settings**: output, playback and keybinds persist automatically
   through the Tauri store; there is no Apply button.
 - **Keeps itself current**: installed Windows builds and Linux AppImages check
@@ -125,6 +131,8 @@ Open the drawer with **Settings** or `c`. Changes are saved as you make them.
 | **Long seek** | 30 s | Step used by `Ctrl+←` / `Ctrl+→`. |
 | **Safe graphics** | Off | Linux/NVIDIA workaround that disables the WebKitGTK DMA-BUF renderer; takes effect after a restart. |
 | **Updates** | Settings &rarr; Updates | Installed Windows builds and Linux AppImages download, verify and install the latest release in place. Portable builds, `.deb` and portable tarballs open the release page. |
+| **Folder sidebar sort** | Name · A to Z | Sidebar control: name, modified date, size or duration, ascending or descending. Duration uses values probed for the thumbnails. |
+| **Folder sidebar layout** | Single column | Sidebar control: one column of horizontal rows or a two-column thumbnail grid. Sort and layout persist across restarts. |
 | **Keybinds** | See below | Any action can be remapped; conflicts are flagged before they are saved. `s` and `S` are distinct bindings and are never case-folded. |
 
 </details>
@@ -256,14 +264,20 @@ and releases it. Ordinary pushes to `main` only run CI.
 ## 🎯 Usage
 
 1. **Open a file** with `o`, the **Open** button, or by dropping it on the
-   window. The first frame is shown paused.
-2. **Find the frame**: drag the rail (exact, throttled seeks), use
+   window. The first frame is shown paused. To browse a directory instead,
+   use **Folder** (top bar) or **Open a folder** (empty stage).
+2. **Browse the folder**: the first video by filename opens automatically, and
+   the left sidebar lists every video with a cached thumbnail and duration.
+   Sort by name, modified date, size or duration; toggle single-column and
+   two-column layouts; click a tile to switch videos. If the folder is empty,
+   the sidebar says so and the current video stays loaded.
+3. **Find the frame**: drag the rail (exact, throttled seeks), use
    `Shift`/`Ctrl` + arrows for jumps, or step frame by frame with arrows.
-3. **Capture** with `s` for the clean frame or `S` for the subtitled version.
+4. **Capture** with `s` for the clean frame or `S` for the subtitled version.
    A toast shows the filename, the mode badge and **Open folder**.
-4. **Switch tracks** from the subtitle and audio menus; load an external
+5. **Switch tracks** from the subtitle and audio menus; load an external
    subtitle with the file icon in the top bar.
-5. **Tune output** in Settings: format, compression, folder and template. The
+6. **Tune output** in Settings: format, compression, folder and template. The
    preview under the template shows the exact name the next capture will get.
 
 ![First run](docs/screenshots/empty-state.png)
@@ -293,6 +307,7 @@ Collisions append `_1`, `_2`, … unless overwrite is enabled in the template.
 | Seek intervals | Settings &rarr; Performance | Short/long jump sizes. Larger jumps mean fewer exact decodes per key press. |
 | Demuxer cache | fixed | 256 MiB read-ahead and 256 MiB back-buffer keep long-GOP backward steps from re-reading the file. |
 | HDR tone mapping | fixed | `tone-mapping=spline` plus colourspace tagging keeps SDR PNGs from looking washed out. |
+| Folder thumbnails | Sidebar | A short-lived headless libmpv instance probes each video (10% in, 320 px wide JPEG) and caches it in the `thumbnails` folder of the app cache directory. At most two probes run at once; playback and captures are untouched. |
 
 - **Scrubbing** is exact but throttled: one seek is in flight at a time and the
   latest pointer position wins. On a slow 4K HEVC file the preview follows the

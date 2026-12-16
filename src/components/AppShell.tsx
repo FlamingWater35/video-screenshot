@@ -1,5 +1,6 @@
 import CaptureFlash from "./CaptureFlash";
 import CaptureToastStack from "./CaptureToastStack";
+import FolderSidebar from "./FolderSidebar";
 import SettingsDrawer from "./SettingsDrawer";
 import TopBar from "./TopBar";
 import TransportBar from "./TransportBar";
@@ -8,7 +9,10 @@ export default function AppShell() {
   return (
     <div className="app-shell">
       <TopBar />
-      <VideoSurfaceArea />
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <FolderSidebar />
+        <VideoSurfaceArea />
+      </div>
       <TransportBar />
 
       <CaptureFlash />
