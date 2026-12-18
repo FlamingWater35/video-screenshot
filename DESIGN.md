@@ -169,17 +169,19 @@ React (Zustand) ⇄ invoke() ⇄ Tauri commands ⇄ Arc<MpvEngine> ⇄ libmpv
   frame); Accurate always uses mpv's step commands. The back-buffer is sized by
   the cache profile (64/128/256 MiB depending on RAM and settings) rather than
   a fixed 256 MiB.
-- **Speed**: the dock's speed popover is a snap-point slider spanning 0.25×–8×
-  (validated to 0.1–8 in Rust). Its 20 detents are 0.25, 0.5, 0.75, 1, 1.25,
-  1.5, 1.75, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5 and 8; the shared
-  list lives in `src/lib/playback-speed.ts`. The store updates optimistically
-  while dragging so the thumb follows the pointer.
+- **Speed**: the dock's speed popover (placed at the right end of the left
+  cluster, directly left of the transport controls) is a snap-point slider
+  spanning 0.25×–8× (validated to 0.1–8 in Rust). Its 20 detents are 0.25, 0.5,
+  0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5 and
+  8; the shared list lives in `src/lib/playback-speed.ts`. The store updates
+  optimistically while dragging so the thumb follows the pointer.
 - **Dock alignment:** the lower transport row is a
   `1fr auto 1fr` grid, so `PlaybackControls` (and the play button at its centre)
   is always centred in the dock regardless of how wide the timecode or the
-  right-hand controls become. The speed trigger reserves a fixed width for its
-  readout (`1×`, `1.75×`, …) so changing speed never shifts neighbouring
-  controls. The right cluster never shrinks its buttons; secondary labels
+  right-hand controls become. The speed trigger sits in the left cluster and
+  reserves a fixed width for its readout (`1×`, `1.75×`, …) so changing speed
+  never shifts neighbouring controls. The right cluster never shrinks its
+  buttons; secondary labels
   (`Subs`/`Audio`, `With subs`, `Capture`) drop out at narrow widths and the
   capture shortcut keycaps live in the tooltips instead of taking dock space.
 - **Subtitles**: internal track selection via `sid`, external files via

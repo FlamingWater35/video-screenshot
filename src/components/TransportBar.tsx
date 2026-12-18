@@ -133,6 +133,7 @@ function SpeedMenu({ disabled, loading }: { disabled: boolean; loading: boolean 
       busy={loading}
       width={282}
       panelRole="dialog"
+      triggerClassName="pl-1.5 pr-2"
     >
       {() => (
         <div className="px-2 pb-1.5 pt-1.5">
@@ -215,8 +216,9 @@ export default function TransportBar() {
           />
 
           <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-2.5 pb-2 pt-2">
-            <div className="min-w-0 pl-1">
+            <div className="flex min-w-0 items-center justify-between gap-3 pl-1">
               <TimecodeReadout playing={playing} disabled={!ready} loading={loading} />
+              <SpeedMenu disabled={!ready} loading={loading} />
             </div>
 
             <div className="justify-self-center">
@@ -224,8 +226,6 @@ export default function TransportBar() {
             </div>
 
             <div className="flex w-max shrink-0 items-center justify-end justify-self-end gap-1">
-              <SpeedMenu disabled={!ready} loading={loading} />
-              <span aria-hidden className="h-5 w-px bg-line/70" />
               <TrackControls />
               <span aria-hidden className="h-5 w-px bg-line/70" />
               <CaptureButtons />

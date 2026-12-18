@@ -63,6 +63,8 @@ interface MenuProps {
   align?: "start" | "end";
   /** A slider panel is a dialog; list menus stay menus. */
   panelRole?: "menu" | "dialog";
+  /** Overrides the trigger's default horizontal padding (`px-2`). */
+  triggerClassName?: string;
   children: (close: () => void) => ReactNode;
 }
 
@@ -84,6 +86,7 @@ export function Menu({
   width = 264,
   align = "end",
   panelRole = "menu",
+  triggerClassName = "px-2",
   children,
 }: MenuProps) {
   const [open, setOpen] = useState(false);
@@ -201,7 +204,8 @@ export function Menu({
         onClick={() => setOpen((current) => !current)}
         onKeyDown={onTriggerKeyDown}
         className={cn(
-          "no-drag inline-flex h-8 items-center gap-1.5 rounded-[9px] border px-2 transition-colors",
+          "no-drag inline-flex h-8 items-center gap-1.5 rounded-[9px] border transition-colors",
+          triggerClassName,
           open || active
             ? "border-amber/35 bg-amber/[0.09] text-text"
             : "border-line/60 bg-white/[0.025] text-muted hover:border-line hover:bg-white/[0.05] hover:text-text",
