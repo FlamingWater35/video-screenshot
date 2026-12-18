@@ -131,7 +131,15 @@ docs/screenshots/         README screenshots
   need `timePos` subscribe to it individually.
 - Frame steps are serialized. OS key-repeat is ignored while a step is in
   flight (so holding an arrow advances at decoder pace without a backlog), and
-  any seek, jump, capture or file switch cancels queued steps.
+  any seek, jump, capture or file switch cancels queued steps. Consecutive
+  backward taps coalesce into one exact `count / fps` relative seek on CFR
+  Auto/Fast; forward and VFR/Accurate steps stay one at a time. Do not cancel
+  discrete taps on key-up.
+- Seeks are exact and single-in-flight during a drag. Discrete navigation and
+  the first real drag move dispatch immediately; the pointer release target
+  pre-empts an already-started preview seek, and stale completions are ignored
+  until the new `MPV_EVENT_SEEK` start is observed. A pointer-down without
+  movement must not send a scrub seek.
 - Opening or switching a video sets `status: "loading"` with `loadingPath`;
   `VideoSurfaceArea` shows `LoadingStage` (never `EmptyStage`), and the top
   bar, transport dock and its controls render skeleton/busy states. Give any

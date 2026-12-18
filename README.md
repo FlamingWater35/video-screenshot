@@ -74,9 +74,10 @@ second `ffmpeg -ss`.
   borderless window pinned directly behind the transparent UI, so nothing
   permanent covers the frame. Only the settings drawer may overlap it.
 - **Responsive, exact seeking**: dragging the rail coalesces target positions
-  and keeps one exact seek in flight, so the newest target wins without
-  falling back to keyframes. Frame stepping is serialized so queued
-  `frame-step`/`frame-back-step` commands are never dropped.
+  and keeps one exact seek in flight, the first move and discrete jumps start
+  immediately, and releasing pre-empts an outdated preview seek. Backward frame
+  taps on CFR video coalesce into one exact relative seek; forward and VFR
+  steps stay serial, so queued steps are never dropped or approximated.
 - **Source timestamps**: positions come from mpv&rsquo;s `time-pos` (the frame
   PTS), not `frame_index / fps`, so VFR screen recordings and mixed-cadence
   anime stay correct. `{frame}` is documented as the *estimated* frame.

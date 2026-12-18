@@ -1,7 +1,13 @@
 import { useEffect, useRef } from "react";
 
 import * as bridge from "@/lib/bridge";
-import { completeSeek, describeError, openPath, resetSeekScheduler } from "@/lib/playerController";
+import {
+  completeSeek,
+  describeError,
+  openPath,
+  resetSeekScheduler,
+  seekStarted,
+} from "@/lib/playerController";
 import type { PlayerEvent } from "@/lib/types";
 import { playerActions } from "@/stores/playerStore";
 import { useSettingsStore } from "@/stores/settingsStore";
@@ -44,7 +50,9 @@ export function usePlayerBridge(): void {
           playerActions.setMedia(event.data);
           break;
         case "seeking": {
-          if (!event.data) {
+          if (event.data) {
+            seekStarted();
+          } else {
             const latency = completeSeek();
             if (latency !== null) playerActions.setSeekLatency(latency);
           }

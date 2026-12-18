@@ -112,9 +112,10 @@ impl MpvEngine {
         let handle = thread::Builder::new()
             .name("mpv-events".into())
             .spawn(move || {
+                let mut seeking = false;
                 while !stop.load(Ordering::Relaxed) {
                     match mpv.wait_event(0.05) {
-                        Some(Ok(event)) => dispatch(mpv, &channel, event),
+                        Some(Ok(event)) => dispatch(mpv, &channel, event, &mut seeking),
                         Some(Err(error)) => {
                             tracing::debug!("mpv event error: {error}");
                         }
@@ -472,7 +473,12 @@ fn base_options(config: &EngineConfig) -> Vec<(&'static str, String)> {
     options
 }
 
-fn dispatch(mpv: &Mpv, channel: &Arc<Mutex<Option<Channel<PlayerEvent>>>>, event: Event) {
+fn dispatch(
+    mpv: &Mpv,
+    channel: &Arc<Mutex<Option<Channel<PlayerEvent>>>>,
+    event: Event,
+    seeking: &mut bool,
+) {
     match event {
         Event::PropertyChange { name, .. } => match name {
             "time-pos" => {
@@ -493,10 +499,17 @@ fn dispatch(mpv: &Mpv, channel: &Arc<Mutex<Option<Channel<PlayerEvent>>>>, event
                 channel,
                 PlayerEvent::Speed(prop_f64(mpv, "speed").unwrap_or(1.0)),
             ),
-            "seeking" => emit(
-                channel,
-                PlayerEvent::Seeking(prop_bool(mpv, "seeking").unwrap_or(false)),
-            ),
+            "seeking" => {
+                let value = prop_bool(mpv, "seeking").unwrap_or(false);
+                // Event::Seek already forwarded the true transition. Only
+                // forward a property change when it adds a transition, so a
+                // stale property event cannot masquerade as the start of a
+                // pre-empting seek.
+                if value != *seeking {
+                    emit(channel, PlayerEvent::Seeking(value));
+                    *seeking = value;
+                }
+            }
             "track-list/count" => emit(channel, PlayerEvent::Tracks(read_tracks(mpv))),
             "width" => {
                 if let Some(params) = read_video_params(mpv) {
@@ -525,6 +538,13 @@ fn dispatch(mpv: &Mpv, channel: &Arc<Mutex<Option<Channel<PlayerEvent>>>>, event
                 );
                 emit(channel, PlayerEvent::Media(media));
             }
+        }
+        Event::Seek => {
+            // Property changes are coalesced by libmpv when the queue backs
+            // up. The discrete event guarantees a "started" signal for every
+            // seek, including one that pre-empts an older in-flight seek.
+            emit(channel, PlayerEvent::Seeking(true));
+            *seeking = true;
         }
         Event::EndFile(reason) => {
             tracing::debug!("mpv end-file: {reason:?}");

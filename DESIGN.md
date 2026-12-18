@@ -151,13 +151,22 @@ React (Zustand) ⇄ invoke() ⇄ Tauri commands ⇄ Arc<MpvEngine> ⇄ libmpv
   the latest target after a debounce. `DebounceMode` is `instant` (0 ms),
   `balanced` (40 ms), `smooth` (80 ms) or `auto`. Auto starts at 24 ms and uses
   the last measured request→`seeking:false` latency: below 90 ms → 12 ms,
-  below 200 ms → 32 ms, otherwise 64 ms. Releasing the pointer or using a jump
-  shortcut flushes the pending exact target immediately. The frame the user
-  lands on is never a keyframe approximation.
+  below 200 ms → 32 ms, otherwise 64 ms. Discrete navigation and the first
+  real drag move dispatch immediately (letting go of the pointer without
+  moving sends no scrub seek at all). Releasing the pointer flushes the pending
+  exact target immediately: once mpv has acknowledged the in-flight seek's
+  start, the release target pre-empts it instead of waiting for an obsolete
+  decode. A pre-empted seek cannot complete the new one early: the scheduler
+  waits for the new seek cycle's start (`MPV_EVENT_SEEK`, forwarded as
+  `seeking: true`) and ignores stale `seeking: false` events until then. The
+  frame the user lands on is never a keyframe approximation.
 - **Frame step queue and Auto mode:** `frame-step` / `frame-back-step`
   commands return quickly and coalesce if issued back-to-back, so the frontend
   serializes them and waits for the observed `timePos` change (or seek cycle)
-  before issuing the next one. The transport shows the pending count, OS
+  before issuing the next one. Consecutive backward taps on CFR Auto/Fast are
+  merged into one exact relative seek by `count / fps`: five queued backward
+  steps become one decoder pass, while forward steps and VFR/Accurate backward
+  steps stay one at a time. The transport shows the pending count, OS
   key-repeat is ignored while a step is in flight, and any seek/jump/capture
   cancels queued steps. Forward steps always use mpv `frame-step`. Backward
   stepping across a long GOP is slow because mpv decodes from the previous
@@ -165,10 +174,12 @@ React (Zustand) ⇄ invoke() ⇄ Tauri commands ⇄ Arc<MpvEngine> ⇄ libmpv
   and keeps exact `frame-back-step` on VFR. Local 4K HEVC measurements: five
   backward `frame-back-step` calls took ~370–530 ms each; direct exact
   relative seeks by one frame duration took ~60–160 ms and landed on 99.96,
-  99.92 and 99.88 at 25 fps. Fast applies the relative seek on VFR too (nearest
-  frame); Accurate always uses mpv's step commands. The back-buffer is sized by
-  the cache profile (64/128/256 MiB depending on RAM and settings) rather than
-  a fixed 256 MiB.
+  99.92 and 99.88 at 25 fps. A coalesced five-frame backward burst measured
+  ~205–437 ms end to end and landed on the same frame (2,496 at 25 fps) as
+  five separate steps, which took ~1.2 s in the harness. Fast applies the
+  relative seek on VFR too (nearest frame); Accurate always uses mpv's step
+  commands. The back-buffer is sized by the cache profile (64/128/256 MiB
+  depending on RAM and settings) rather than a fixed 256 MiB.
 - **Speed**: the dock's speed popover (placed at the right end of the left
   cluster, directly left of the transport controls) is a snap-point slider
   spanning 0.25×–8× (validated to 0.1–8 in Rust). Its 20 detents are 0.25, 0.5,
@@ -394,10 +405,20 @@ live. Live seek measurements on this machine were several hundred ms per
 exact 4K HEVC seek (release D3D11 median ~280 ms across target jumps), so
 Auto picks the short debounce; cache profiles are bounds, not a guarantee
 that a long-GOP seek decodes instantly. The coalescing test showed
-`seeking:false` can arrive before the refreshed frame position (about 2–6 ms
-versus ~55 ms for the painted frame), so Auto latency measures mpv's seek
-completion rather than display latency. Frame-step queueing was verified with
-rapid backward/forward steps.
+   `seeking:false` can arrive before the refreshed frame position (about 2–6 ms
+   versus ~55 ms for the painted frame), so Auto latency measures mpv's seek
+   completion rather than display latency. Frame-step queueing was verified with
+   rapid backward/forward steps. A later direct-libmpv pass measured 4K HEVC
+   exact seeks at ~237 ms median (vs ~50 ms for keyframe seeks that landed up
+   to 7.9 s early); five serial backward steps cost ~1.2 s versus ~205 ms for
+   one coalesced exact seek, while five forward steps stayed serial because
+   `frame-step 5` took ~206 ms vs ~152–194 ms serial. Live WebView2 checks
+   confirmed immediate first drag dispatch, one seek for a timeline click,
+   release pre-emption (new seek completed ~263 ms after the release target was
+   sent), and a five-tap backward burst landing on frame 2,496 with the UI at
+   01:39.840. The harness also showed no benefit from VSync off while paused,
+   `hdr-compute-peak=no` on its AMD GPU, or `frame-step` coalescing with
+   `mute`; those knobs were left unchanged.
 Folder browsing was checked live on Windows with real libmpv: selecting a
 folder opens the first video by filename, the sidebar shows cached thumbnails
 and probed durations, sorting and the layout toggle work, clicking switches the

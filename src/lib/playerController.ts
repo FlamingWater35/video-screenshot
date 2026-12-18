@@ -19,9 +19,13 @@ interface StepTask {
 
 let seekRequestedAt: number | null = null;
 let pendingSeek: PendingSeek | null = null;
+let pendingSeekUrgent = false;
 let seekTimer: ReturnType<typeof setTimeout> | null = null;
 let seekSafetyTimer: ReturnType<typeof setTimeout> | null = null;
 let seekInFlight = false;
+let seekStartSeen = false;
+let seekAwaitingNewStart = false;
+let seekGeneration = 0;
 let flushQueued = false;
 let stepQueue: StepTask[] = [];
 let stepRunning = false;
@@ -34,13 +38,16 @@ const thumbnailInFlight = new Set<string>();
 /**
  * Seeks are always exact: keyframe-only previews skipped whole GOPs and jumped
  * the picture away from the requested time. To stay fast without skipping
- * frames, only one seek is in flight at a time; newer targets replace the
- * pending one, and the first seek of a burst waits for the debounce window
- * selected by the input mode (Auto follows measured latency).
+ * frames, one preview seek is in flight at a time; newer targets replace the
+ * pending one. Discrete navigation and the first real drag move dispatch
+ * immediately, while a drag's in-flight seek may be pre-empted by the final
+ * exact release target once mpv has acknowledged that the seek started.
  */
 function finishInFlightSeek(): void {
   if (!seekInFlight) return;
   seekInFlight = false;
+  seekStartSeen = false;
+  seekAwaitingNewStart = false;
   if (seekSafetyTimer !== null) {
     clearTimeout(seekSafetyTimer);
     seekSafetyTimer = null;
@@ -57,17 +64,30 @@ function scheduleSeekFlush(): void {
   });
 }
 
-function dispatchPendingSeek(): void {
-  if (seekInFlight || pendingSeek === null) return;
+function dispatchPendingSeek(preempt = false): void {
+  if (pendingSeek === null) return;
+  if (seekInFlight) {
+    if (!preempt || !seekStartSeen || seekAwaitingNewStart) return;
+  }
+  const superseding = seekInFlight;
   const next = pendingSeek;
   pendingSeek = null;
+  pendingSeekUrgent = false;
   if (seekTimer !== null) {
     clearTimeout(seekTimer);
     seekTimer = null;
   }
+  if (seekSafetyTimer !== null) {
+    clearTimeout(seekSafetyTimer);
+    seekSafetyTimer = null;
+  }
   seekInFlight = true;
+  seekStartSeen = false;
+  seekAwaitingNewStart = superseding && preempt;
   seekRequestedAt = performance.now();
+  const generation = ++seekGeneration;
   seekSafetyTimer = setTimeout(() => {
+    if (generation !== seekGeneration) return;
     seekSafetyTimer = null;
     seekRequestedAt = null;
     finishInFlightSeek();
@@ -76,11 +96,16 @@ function dispatchPendingSeek(): void {
   const request = next.exact ? bridge.seekExact(next.target) : bridge.seekScrub(next.target);
   void request.catch((error) => {
     reportError(error);
-    finishInFlightSeek();
+    if (generation === seekGeneration) finishInFlightSeek();
   });
 }
 
-function requestSeek(targetSeconds: number, exact: boolean, urgent: boolean): void {
+function requestSeek(
+  targetSeconds: number,
+  exact: boolean,
+  urgent: boolean,
+  leading = false,
+): void {
   // A seek or jump supersedes any queued frame steps; otherwise a long step
   // backlog would keep landing after the user already navigated elsewhere.
   resetStepQueue();
@@ -88,6 +113,7 @@ function requestSeek(targetSeconds: number, exact: boolean, urgent: boolean): vo
   const target = Math.min(Math.max(0, targetSeconds), duration || targetSeconds);
   playerActions.setTimePos(target);
   pendingSeek = { target, exact };
+  pendingSeekUrgent = urgent;
 
   if (urgent) {
     if (seekTimer !== null) {
@@ -95,10 +121,15 @@ function requestSeek(targetSeconds: number, exact: boolean, urgent: boolean): vo
       seekTimer = null;
     }
     if (!seekInFlight) dispatchPendingSeek();
+    else dispatchPendingSeek(true);
     return;
   }
   if (seekInFlight || seekTimer !== null) return;
 
+  if (leading) {
+    dispatchPendingSeek();
+    return;
+  }
   const { playback } = useSettingsStore.getState();
   const delay = debounceDelayMs(playback.debounceMode, usePlayerStore.getState().seekLatencyMs);
   if (delay <= 0) {
@@ -112,10 +143,28 @@ function requestSeek(targetSeconds: number, exact: boolean, urgent: boolean): vo
 }
 
 /**
+ * Called by `usePlayerBridge` when mpv signals the start of a seek. The
+ * discrete `MPV_EVENT_SEEK` signal guarantees this arrives even if libmpv
+ * coalesces the corresponding property change.
+ */
+export function seekStarted(): void {
+  if (!seekInFlight) return;
+  seekStartSeen = true;
+  seekAwaitingNewStart = false;
+  if (pendingSeek !== null && pendingSeekUrgent) dispatchPendingSeek(true);
+}
+
+/**
  * Called by `usePlayerBridge` when mpv reports `seeking: false`. Returns the
  * request→completion latency and releases the next pending target.
  */
 export function completeSeek(now = performance.now()): number | null {
+  if (!seekInFlight) return null;
+  // A superseded seek may still deliver its completion event just after the
+  // pre-empting command was sent. Ignore it until the new seek has started.
+  if (seekAwaitingNewStart) {
+    return null;
+  }
   const started = seekRequestedAt;
   seekRequestedAt = null;
   let latency: number | null = null;
@@ -138,11 +187,16 @@ export function resetSeekScheduler(): void {
     seekSafetyTimer = null;
   }
   pendingSeek = null;
+  pendingSeekUrgent = false;
   seekInFlight = false;
+  seekStartSeen = false;
+  seekAwaitingNewStart = false;
   seekRequestedAt = null;
+  seekGeneration += 1;
 }
 
-function resetStepQueue(): void {
+/** Drops queued frame steps and resolves their callers. Also used by tests. */
+export function resetFrameSteps(): void {
   stepEpoch += 1;
   activeStepWait?.cancel();
   activeStepWait = null;
@@ -150,6 +204,8 @@ function resetStepQueue(): void {
   for (const task of tasks) task.resolve();
   playerActions.setStepPending(0);
 }
+
+const resetStepQueue = resetFrameSteps;
 
 export function describeError(error: unknown): PlayerError {
   if (typeof error === "string") return { code: "engine", message: error };
@@ -306,10 +362,10 @@ export async function togglePlayback(): Promise<void> {
   }
 }
 
-export async function seekTo(seconds: number, exact = true): Promise<void> {
+export async function seekTo(seconds: number, exact = true, leading = false): Promise<void> {
   // Timeline drag moves are coalesced; releasing the pointer (exact) flushes
   // the final target immediately. Both paths stay exact.
-  requestSeek(seconds, exact, exact);
+  requestSeek(seconds, exact, exact, leading);
 }
 
 export async function nudge(
@@ -323,9 +379,9 @@ export async function nudge(
   const delta = direction === "forward" ? amount : -amount;
   const target = Math.min(Math.max(0, timePos + delta), duration || timePos + Math.abs(delta));
 
-  // No keyframe shortcut: every landed target is the exact frame. Debouncing
-  // plus the one-in-flight rule keeps key repeats from queuing stale decodes.
-  requestSeek(target, true, false);
+  // No keyframe shortcut: every landed target is the exact frame. Leading
+  // dispatch avoids an idle debounce wait for a discrete jump.
+  requestSeek(target, true, false, true);
 }
 
 interface StepWait {
@@ -339,25 +395,47 @@ async function pumpStepQueue(): Promise<void> {
   const epoch = stepEpoch;
   try {
     while (stepQueue.length > 0 && epoch === stepEpoch) {
-      const task = stepQueue[0];
+      const first = stepQueue[0];
+      const { playback } = useSettingsStore.getState();
+      const delta = frameStepDeltaSeconds(
+        playback.frameStepMode,
+        first.direction,
+        usePlayerStore.getState().video,
+      );
+      // Consecutive backward taps are one target when the frame duration is
+      // reliable (CFR Auto/Fast): one exact relative seek replaces N separate
+      // GOP decodes. Forward and VFR/Accurate steps stay one at a time.
+      let count = 1;
+      if (first.direction === -1 && delta !== null) {
+        while (count < stepQueue.length && stepQueue[count].direction === -1) count += 1;
+      }
+      const tasks = stepQueue.slice(0, count);
       playerActions.setStepPending(stepQueue.length);
+
+      // Pause before installing the seek-completion wait so pause/resync
+      // events cannot complete the step prematurely.
+      if (!usePlayerStore.getState().paused) {
+        try {
+          await bridge.setPaused(true);
+        } catch (error) {
+          reportError(error);
+          const dropped = stepQueue.splice(0);
+          for (const pending of dropped) pending.resolve();
+          playerActions.setStepPending(0);
+          break;
+        }
+      }
+      if (epoch !== stepEpoch) break;
+
       const before = usePlayerStore.getState().timePos;
-      const completion = createStepWait(before, 4_000);
+      const waitMode = delta !== null || first.direction === -1 ? "seek" : "position";
+      const completion = createStepWait(waitMode, before, 4_000);
       activeStepWait = completion;
       try {
-        const { playback } = useSettingsStore.getState();
-        const delta = frameStepDeltaSeconds(
-          playback.frameStepMode,
-          task.direction,
-          usePlayerStore.getState().video,
-        );
         if (delta !== null) {
-          // Relative seeking keeps playing if playback was active; stepping
-          // must always stop on the frame.
-          if (!usePlayerStore.getState().paused) await bridge.setPaused(true);
-          await bridge.seekRelative(delta);
+          await bridge.seekRelative(delta * count);
         } else {
-          await bridge.stepFrame(task.direction);
+          await bridge.stepFrame(first.direction);
         }
       } catch (error) {
         completion.cancel();
@@ -372,15 +450,14 @@ async function pumpStepQueue(): Promise<void> {
         if (activeStepWait === completion) activeStepWait = null;
         break;
       }
-      // mpv's frame-step commands return quickly and coalesce when issued
-      // back-to-back; a relative seek reports a seek cycle. Wait for the
-      // observed position (or seek cycle) before issuing the next step so
-      // every queued frame lands instead of being merged away.
+      // A seek step waits for mpv's seek cycle (started → finished); a
+      // forward `frame-step` has no seek cycle and waits for timePos to move.
+      // This keeps back-to-back requests from being merged away by mpv.
       await completion.promise;
       if (activeStepWait === completion) activeStepWait = null;
       if (epoch !== stepEpoch) break;
-      stepQueue.shift();
-      task.resolve();
+      stepQueue.splice(0, count);
+      for (const task of tasks) task.resolve();
     }
   } finally {
     stepRunning = false;
@@ -389,7 +466,7 @@ async function pumpStepQueue(): Promise<void> {
   }
 }
 
-function createStepWait(previous: number, timeoutMs: number): StepWait {
+function createStepWait(mode: "seek" | "position", previous: number, timeoutMs: number): StepWait {
   let settled = false;
   let sawSeeking = false;
   let resolvePromise: () => void = () => {};
@@ -406,13 +483,12 @@ function createStepWait(previous: number, timeoutMs: number): StepWait {
     resolvePromise();
   };
   unsubscribe = usePlayerStore.subscribe((state) => {
-    if (state.timePos !== previous) {
-      finish();
-    } else if (state.seeking) {
-      sawSeeking = true;
-    } else if (sawSeeking) {
-      finish();
+    if (mode === "position") {
+      if (state.timePos !== previous) finish();
+      return;
     }
+    if (state.seeking) sawSeeking = true;
+    else if (sawSeeking) finish();
   });
   timer = setTimeout(finish, timeoutMs);
   return { promise, cancel: finish };

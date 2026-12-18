@@ -7,8 +7,8 @@
  *
  * Performance contract: this component subscribes to `timePos` directly so the
  * 60 Hz playback updates never reach `TransportBar`. While dragging it keeps a
- * local preview position and hands every move to the coalescing seek scheduler
- * in `playerController`; the exact release seek flushes immediately.
+ * local preview position and hands the first real move to the seek scheduler
+ * immediately; the exact release seek flushes (and may pre-empt) at once.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -74,7 +74,6 @@ export default function TimelineScrubber() {
     lastRef.current = point.seconds;
     setPreview(point.seconds);
     setHover(point);
-    void seekTo(point.seconds, false);
   };
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
@@ -84,7 +83,7 @@ export default function TimelineScrubber() {
     if (!draggingRef.current) return;
     lastRef.current = point.seconds;
     setPreview(point.seconds);
-    void seekTo(point.seconds, false);
+    void seekTo(point.seconds, false, true);
   };
 
   const finishScrub = (event: ReactPointerEvent<HTMLDivElement>, cancelled: boolean): void => {
