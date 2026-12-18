@@ -1,7 +1,14 @@
 import { AlertTriangle, FolderOpen } from "lucide-react";
 import { useRef, useState } from "react";
 
-import { Button, SectionTitle, SegmentedControl, Slider, Switch } from "@/components/ui/primitives";
+import {
+  Button,
+  SLIDER_TONE,
+  SectionTitle,
+  SegmentedControl,
+  Slider,
+  Switch,
+} from "@/components/ui/primitives";
 import { isDemo, pickDirectory } from "@/lib/bridge";
 import { frameAt, previewTemplate } from "@/lib/format";
 import { DEFAULT_TEMPLATE } from "@/lib/types";
@@ -39,28 +46,6 @@ function SectionHeading({ children }: { children: string }) {
     </div>
   );
 }
-
-/**
- * The shared Slider strips the native range appearance, so the knob has to be
- * drawn explicitly — otherwise WebView2 shows a bare track with no thumb.
- */
-const SLIDER_TONE = [
-  "[&_input::-webkit-slider-runnable-track]:h-1.5",
-  "[&_input::-webkit-slider-thumb]:mt-[-3px]",
-  "[&_input::-webkit-slider-thumb]:h-3",
-  "[&_input::-webkit-slider-thumb]:w-3",
-  "[&_input::-webkit-slider-thumb]:appearance-none",
-  "[&_input::-webkit-slider-thumb]:rounded-full",
-  "[&_input::-webkit-slider-thumb]:bg-amber",
-  "[&_input::-webkit-slider-thumb]:shadow-[0_1px_3px_rgba(0,0,0,0.55)]",
-  "[&_input::-moz-range-track]:h-1.5",
-  "[&_input::-moz-range-thumb]:h-3",
-  "[&_input::-moz-range-thumb]:w-3",
-  "[&_input::-moz-range-thumb]:appearance-none",
-  "[&_input::-moz-range-thumb]:rounded-full",
-  "[&_input::-moz-range-thumb]:border-0",
-  "[&_input::-moz-range-thumb]:bg-amber",
-].join(" ");
 
 export default function OutputTab() {
   const output = useSettingsStore((state) => state.output);

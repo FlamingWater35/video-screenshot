@@ -431,9 +431,14 @@ export function stepFrame(direction: 1 | -1, repeat = false): Promise<void> {
 }
 
 export async function changeSpeed(speed: number): Promise<void> {
+  const previous = usePlayerStore.getState().speed;
+  // Keep the slider thumb glued to the pointer while libmpv acknowledges the
+  // property change; the engine's speed event then confirms the same value.
+  playerActions.setSpeed(speed);
   try {
     await bridge.setSpeed(speed);
   } catch (error) {
+    if (usePlayerStore.getState().speed === speed) playerActions.setSpeed(previous);
     reportError(error);
   }
 }

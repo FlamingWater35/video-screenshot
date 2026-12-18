@@ -169,7 +169,11 @@ React (Zustand) ⇄ invoke() ⇄ Tauri commands ⇄ Arc<MpvEngine> ⇄ libmpv
   frame); Accurate always uses mpv's step commands. The back-buffer is sized by
   the cache profile (64/128/256 MiB depending on RAM and settings) rather than
   a fixed 256 MiB.
-- **Speed**: 0.25×–4× (validated to 0.1–8 in Rust).
+- **Speed**: the dock's speed popover is a snap-point slider spanning 0.25×–8×
+  (validated to 0.1–8 in Rust). Its 20 detents are 0.25, 0.5, 0.75, 1, 1.25,
+  1.5, 1.75, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5 and 8; the shared
+  list lives in `src/lib/playback-speed.ts`. The store updates optimistically
+  while dragging so the thumb follows the pointer.
 - **Subtitles**: internal track selection via `sid`, external files via
   `sub-add`, visibility via `sub-visibility`.
 - VFR sources: never compute seeks from `index / fps`; use the PTS reported by
@@ -231,7 +235,8 @@ App
    ├─ VideoSurfaceArea (+ EmptyStage / LoadingStage)
    ├─ TransportBar
    │  ├─ TimelineScrubber (pointer capture, coalesced exact seeks, hover time)
-   │  ├─ PlaybackControls (speed menu)
+   │  ├─ PlaybackControls
+   │  ├─ SpeedMenu (snap-point slider popover)
    │  ├─ TrackControls (subs/audio)
    │  └─ CaptureButtons (raw / with subs)
    ├─ CaptureFlash

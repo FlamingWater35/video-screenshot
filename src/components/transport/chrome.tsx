@@ -61,6 +61,8 @@ interface MenuProps {
   active?: boolean;
   width?: number;
   align?: "start" | "end";
+  /** A slider panel is a dialog; list menus stay menus. */
+  panelRole?: "menu" | "dialog";
   children: (close: () => void) => ReactNode;
 }
 
@@ -81,6 +83,7 @@ export function Menu({
   active,
   width = 264,
   align = "end",
+  panelRole = "menu",
   children,
 }: MenuProps) {
   const [open, setOpen] = useState(false);
@@ -122,14 +125,21 @@ export function Menu({
     const frame = window.requestAnimationFrame(() => {
       const panel = panelRef.current;
       if (!panel) return;
+      const autofocus = panel.querySelector<HTMLElement>('[data-menu-autofocus="true"]');
       const selected = panel.querySelector<HTMLElement>('[data-selected="true"]');
       const first = panel.querySelector<HTMLElement>('[role^="menuitem"]');
-      (selected ?? first)?.focus();
+      const slider = panel.querySelector<HTMLElement>('input[type="range"]');
+      (autofocus ?? selected ?? first ?? slider)?.focus();
     });
     return () => window.cancelAnimationFrame(frame);
   }, [open]);
 
   const onPanelKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    if (panelRole !== "menu") {
+      if (event.key === "Tab") setOpen(false);
+      return;
+    }
+
     const panel = panelRef.current;
     if (!panel) return;
     const items = Array.from(
@@ -181,7 +191,7 @@ export function Menu({
       <button
         ref={triggerRef}
         type="button"
-        aria-haspopup="menu"
+        aria-haspopup={panelRole}
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         aria-label={label}
@@ -223,7 +233,7 @@ export function Menu({
         <div
           ref={panelRef}
           id={panelId}
-          role="menu"
+          role={panelRole}
           aria-label={label}
           tabIndex={-1}
           onKeyDown={onPanelKeyDown}

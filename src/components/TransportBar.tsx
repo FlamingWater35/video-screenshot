@@ -17,16 +17,12 @@ import PlaybackControls from "./PlaybackControls";
 import TimelineScrubber from "./TimelineScrubber";
 import TrackControls from "./TrackControls";
 import CaptureButtons from "./CaptureButtons";
-import { Menu, MenuItem } from "@/components/transport/chrome";
-import { Skeleton, cn } from "@/components/ui/primitives";
+import { Menu } from "@/components/transport/chrome";
+import { SLIDER_TONE, Skeleton, Slider, cn } from "@/components/ui/primitives";
 import { formatFps, formatTimecode, frameAt } from "@/lib/format";
+import { PLAYBACK_SPEEDS, nearestSpeedIndex, speedAtIndex, speedLabel } from "@/lib/playback-speed";
 import { changeSpeed } from "@/lib/playerController";
 import { usePlayerStore } from "@/stores/playerStore";
-
-const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4] as const;
-function speedLabel(speed: number): string {
-  return `${speed}×`;
-}
 
 /**
  * The frame-level readout and its narrow-width fallback must share one base —
@@ -117,6 +113,7 @@ function TimecodeReadout({
 
 function SpeedMenu({ disabled, loading }: { disabled: boolean; loading: boolean }) {
   const speed = usePlayerStore((state) => state.speed);
+  const index = nearestSpeedIndex(speed);
 
   return (
     <Menu
@@ -132,25 +129,50 @@ function SpeedMenu({ disabled, loading }: { disabled: boolean; loading: boolean 
       active={!loading && speed !== 1}
       disabled={disabled}
       busy={loading}
-      width={148}
+      width={282}
+      panelRole="dialog"
     >
-      {(close) =>
-        SPEEDS.map((value) => (
-          <MenuItem
-            key={value}
-            selected={value === speed}
-            onSelect={() => {
-              close();
-              void changeSpeed(value);
-            }}
-          >
-            <span className="timecode text-[0.75rem]">{speedLabel(value)}</span>
-            {value === 1 ? (
-              <span className="ml-auto text-[0.5625rem] text-faint">normal</span>
-            ) : null}
-          </MenuItem>
-        ))
-      }
+      {() => (
+        <div className="px-2 pb-1.5 pt-1.5">
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="text-[0.625rem] font-medium uppercase tracking-[0.14em] text-faint">
+              Speed
+            </span>
+            <span className="timecode text-[0.9375rem] leading-none text-text">
+              {speedLabel(speed)}
+            </span>
+          </div>
+
+          <Slider
+            value={index}
+            min={0}
+            max={PLAYBACK_SPEEDS.length - 1}
+            step={1}
+            showValue={false}
+            className={cn(SLIDER_TONE, "mt-3")}
+            aria-label="Playback speed"
+            aria-valuetext={speedLabel(speed)}
+            onChange={(nextIndex) => void changeSpeed(speedAtIndex(nextIndex))}
+          />
+
+          <div aria-hidden className="mx-[6px] mt-2 flex items-center justify-between">
+            {PLAYBACK_SPEEDS.map((value, point) => (
+              <span
+                key={value}
+                className={cn(
+                  "h-1 w-1 rounded-full transition-colors",
+                  point === index ? "bg-amber" : "bg-line",
+                )}
+              />
+            ))}
+          </div>
+
+          <div className="mt-1 flex justify-between font-mono text-[0.5rem] text-faint" aria-hidden>
+            <span>0.25×</span>
+            <span>8×</span>
+          </div>
+        </div>
+      )}
     </Menu>
   );
 }

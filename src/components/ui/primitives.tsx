@@ -112,6 +112,28 @@ export function Switch({ checked, onChange, label, description, disabled }: Swit
   );
 }
 
+/**
+ * The shared Slider strips the native range appearance, so the knob has to be
+ * drawn explicitly — otherwise WebView2 shows a bare track with no thumb.
+ */
+export const SLIDER_TONE = [
+  "[&_input::-webkit-slider-runnable-track]:h-1.5",
+  "[&_input::-webkit-slider-thumb]:mt-[-3px]",
+  "[&_input::-webkit-slider-thumb]:h-3",
+  "[&_input::-webkit-slider-thumb]:w-3",
+  "[&_input::-webkit-slider-thumb]:appearance-none",
+  "[&_input::-webkit-slider-thumb]:rounded-full",
+  "[&_input::-webkit-slider-thumb]:bg-amber",
+  "[&_input::-webkit-slider-thumb]:shadow-[0_1px_3px_rgba(0,0,0,0.55)]",
+  "[&_input::-moz-range-track]:h-1.5",
+  "[&_input::-moz-range-thumb]:h-3",
+  "[&_input::-moz-range-thumb]:w-3",
+  "[&_input::-moz-range-thumb]:appearance-none",
+  "[&_input::-moz-range-thumb]:rounded-full",
+  "[&_input::-moz-range-thumb]:border-0",
+  "[&_input::-moz-range-thumb]:bg-amber",
+].join(" ");
+
 interface SliderProps extends Omit<
   InputHTMLAttributes<HTMLInputElement>,
   "onChange" | "value" | "type"
@@ -120,6 +142,8 @@ interface SliderProps extends Omit<
   min: number;
   max: number;
   step?: number;
+  /** Render the mono number to the right of the track (default true). */
+  showValue?: boolean;
   onChange: (value: number) => void;
   formatValue?: (value: number) => string;
 }
@@ -129,6 +153,7 @@ export function Slider({
   min,
   max,
   step = 1,
+  showValue = true,
   onChange,
   formatValue,
   className,
@@ -146,9 +171,11 @@ export function Slider({
         className="h-1.5 flex-1 cursor-pointer appearance-none rounded-full bg-white/10"
         {...rest}
       />
-      <span className="timecode w-12 text-right text-[0.6875rem] text-muted">
-        {formatValue ? formatValue(value) : value}
-      </span>
+      {showValue ? (
+        <span className="timecode w-12 text-right text-[0.6875rem] text-muted">
+          {formatValue ? formatValue(value) : value}
+        </span>
+      ) : null}
     </div>
   );
 }
