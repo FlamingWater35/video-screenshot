@@ -3,6 +3,25 @@
 All notable changes to Video Screenshot are listed here. Versions follow
 [Semantic Versioning](https://semver.org/); the first release is `1.0.0`.
 
+## 1.5.0 — 2026-12-18
+
+### Added
+
+- Playback speed is now selected from a snap-point slider menu in the
+  transport dock. It spans 0.25×–8× with detents at 0.25, 0.5, 0.75, 1, 1.25,
+  1.5, 1.75, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5 and 8; the speed
+  readout updates optimistically while dragging.
+
+### Changed
+
+- The play button now stays horizontally centered in the transport dock, and
+  the speed readout reserves a fixed width so changing speed no longer shifts
+  neighbouring controls.
+- The playback-speed control sits directly left of the transport buttons.
+- The transport dock compacts secondary labels at narrower widths and shows
+  capture shortcuts in tooltips, preventing controls from squeezing or
+  overlapping.
+
 ## 1.4.0 — 2026-12-16
 
 ### Added
