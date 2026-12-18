@@ -174,6 +174,12 @@ React (Zustand) ⇄ invoke() ⇄ Tauri commands ⇄ Arc<MpvEngine> ⇄ libmpv
   1.5, 1.75, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5 and 8; the shared
   list lives in `src/lib/playback-speed.ts`. The store updates optimistically
   while dragging so the thumb follows the pointer.
+- **Dock alignment:** the lower transport row is a
+  `1fr auto 1fr` grid, so `PlaybackControls` (and the play button at its centre)
+  is always centred in the dock regardless of how wide the timecode or the
+  right-hand controls become. The speed trigger reserves a fixed width for its
+  readout (`1×`, `1.75×`, …) so changing speed never shifts neighbouring
+  controls.
 - **Subtitles**: internal track selection via `sid`, external files via
   `sub-add`, visibility via `sub-visibility`.
 - VFR sources: never compute seeks from `index / fps`; use the PTS reported by

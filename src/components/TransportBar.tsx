@@ -121,9 +121,11 @@ function SpeedMenu({ disabled, loading }: { disabled: boolean; loading: boolean 
       icon={<Gauge size={14} strokeWidth={1.75} />}
       value={
         loading ? (
-          <Skeleton className="h-2.5 w-7" />
+          <Skeleton className="h-2.5 w-10" />
         ) : (
-          <span className="timecode text-[0.625rem] text-muted">{speedLabel(speed)}</span>
+          <span className="timecode inline-block w-10 text-right text-[0.625rem] text-muted">
+            {speedLabel(speed)}
+          </span>
         )
       }
       active={!loading && speed !== 1}
@@ -212,16 +214,16 @@ export default function TransportBar() {
             className="mx-2.5 h-px bg-gradient-to-r from-transparent via-line/70 to-transparent"
           />
 
-          <div className="flex items-center gap-3 px-2.5 pb-2 pt-2">
-            <div className="w-[236px] shrink-0 pl-1">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-2.5 pb-2 pt-2">
+            <div className="min-w-0 pl-1">
               <TimecodeReadout playing={playing} disabled={!ready} loading={loading} />
             </div>
 
-            <div className="flex min-w-0 flex-1 justify-center">
+            <div className="justify-self-center">
               <PlaybackControls />
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 items-center justify-end justify-self-end gap-1.5">
               <SpeedMenu disabled={!ready} loading={loading} />
               <span aria-hidden className="mx-0.5 h-5 w-px bg-line/70" />
               <TrackControls />
