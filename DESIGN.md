@@ -179,7 +179,9 @@ React (Zustand) ⇄ invoke() ⇄ Tauri commands ⇄ Arc<MpvEngine> ⇄ libmpv
   is always centred in the dock regardless of how wide the timecode or the
   right-hand controls become. The speed trigger reserves a fixed width for its
   readout (`1×`, `1.75×`, …) so changing speed never shifts neighbouring
-  controls.
+  controls. The right cluster never shrinks its buttons; secondary labels
+  (`Subs`/`Audio`, `With subs`, `Capture`) drop out at narrow widths and the
+  capture shortcut keycaps live in the tooltips instead of taking dock space.
 - **Subtitles**: internal track selection via `sid`, external files via
   `sub-add`, visibility via `sub-visibility`.
 - VFR sources: never compute seeks from `index / fps`; use the PTS reported by

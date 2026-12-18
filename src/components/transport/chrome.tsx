@@ -213,7 +213,7 @@ export function Menu({
       >
         <span className="flex shrink-0 items-center">{icon}</span>
         {text ? (
-          <span className="hidden text-[0.6875rem] font-medium leading-none min-[1180px]:inline">
+          <span className="hidden whitespace-nowrap text-[0.6875rem] font-medium leading-none min-[1340px]:inline">
             {text}
           </span>
         ) : null}

@@ -9,7 +9,7 @@
 import { Camera, Captions, LoaderCircle } from "lucide-react";
 
 import { Tip } from "@/components/transport/chrome";
-import { Kbd, cn } from "@/components/ui/primitives";
+import { cn } from "@/components/ui/primitives";
 import { displayCombo } from "@/lib/keycombo";
 import { formatResolution } from "@/lib/format";
 import { captureFrame } from "@/lib/playerController";
@@ -36,8 +36,11 @@ export default function CaptureButtons() {
   const nativeHint = resolution ? `Exact native ${resolution}` : "Load a video to capture a frame";
 
   return (
-    <div className="flex items-center gap-1.5">
-      <Tip label={nativeHint} hint="without subtitles">
+    <div className="flex shrink-0 items-center gap-1.5">
+      <Tip
+        label={nativeHint}
+        hint={rawCombo ? `${displayCombo(rawCombo)} · raw` : "without subtitles"}
+      >
         <button
           type="button"
           aria-label="Capture frame at native resolution"
@@ -46,7 +49,7 @@ export default function CaptureButtons() {
           disabled={disabled}
           onClick={() => void captureFrame(false)}
           className={cn(
-            "btn btn-primary no-drag h-9 gap-1.5 px-2.5 py-0 text-[0.75rem]",
+            "btn btn-primary no-drag h-9 shrink-0 gap-1.5 whitespace-nowrap px-2.5 py-0 text-[0.75rem]",
             // A working capture should not read as "unavailable"; the disabled
             // state is only there to swallow repeat clicks.
             capturing && "disabled:cursor-progress disabled:opacity-90",
@@ -58,18 +61,14 @@ export default function CaptureButtons() {
           ) : (
             <Camera size={ICON_SIZE} strokeWidth={STROKE} aria-hidden />
           )}
-          <span>Capture</span>
-          {rawCombo ? (
-            <span className="hidden items-center min-[1200px]:inline-flex">
-              <span className="inline-flex min-w-[1.3rem] items-center justify-center rounded-[5px] border border-black/25 border-b-2 bg-black/15 px-1.5 font-mono text-[0.625rem] leading-[1.1rem] text-[#241705]">
-                {displayCombo(rawCombo)}
-              </span>
-            </span>
-          ) : null}
+          <span className="hidden min-[1100px]:inline">Capture</span>
         </button>
       </Tip>
 
-      <Tip label={nativeHint} hint="with subtitles burned in">
+      <Tip
+        label={nativeHint}
+        hint={subsCombo ? `${displayCombo(subsCombo)} · subs` : "with subtitles burned in"}
+      >
         <button
           type="button"
           aria-label="Capture frame with subtitles burned in"
@@ -78,17 +77,12 @@ export default function CaptureButtons() {
           disabled={disabled}
           onClick={() => void captureFrame(true)}
           className={cn(
-            "btn btn-ghost no-drag h-9 gap-1.5 px-2.5 py-0 text-[0.75rem]",
+            "btn btn-ghost no-drag h-9 shrink-0 gap-1.5 whitespace-nowrap px-2.5 py-0 text-[0.75rem]",
             loading && "disabled:cursor-progress disabled:opacity-65",
           )}
         >
           <Captions size={ICON_SIZE} strokeWidth={STROKE} aria-hidden />
-          <span className="hidden min-[1080px]:inline">With subs</span>
-          {subsCombo ? (
-            <span className="hidden items-center min-[1200px]:inline-flex">
-              <Kbd>{displayCombo(subsCombo)}</Kbd>
-            </span>
-          ) : null}
+          <span className="hidden min-[1240px]:inline">With subs</span>
         </button>
       </Tip>
     </div>
