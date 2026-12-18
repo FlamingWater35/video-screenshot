@@ -3,6 +3,23 @@
 All notable changes to Video Screenshot are listed here. Versions follow
 [Semantic Versioning](https://semver.org/); the first release is `1.0.0`.
 
+## 1.5.1 — 2026-12-18
+
+### Changed
+
+- Seeking is more responsive: discrete timeline jumps and the first real drag
+  move dispatch immediately, and releasing the pointer pre-empts an in-progress
+  preview seek with the exact target instead of waiting for the outdated seek.
+- Consecutive backward frame taps on constant-frame-rate video now coalesce
+  into one exact relative seek, cutting multi-tap latency while landing on the
+  same frames. Forward, VFR and Accurate stepping remain serial.
+
+### Fixed
+
+- A stale seek completion can no longer release a pre-empting seek early;
+  mpv's start-of-seek signal is forwarded even when libmpv coalesces property
+  changes.
+
 ## 1.5.0 — 2026-12-18
 
 ### Added
