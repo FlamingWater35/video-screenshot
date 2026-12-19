@@ -39,10 +39,10 @@ export default function VideoSurfaceArea() {
   const loading = status === "loading";
 
   const [idle, setIdle] = useState(false);
-  const [activity, setActivity] = useState(0);
   const [glyph, setGlyph] = useState<GlyphState | null>(null);
   const [glyphVisible, setGlyphVisible] = useState(false);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const wakeRef = useRef<() => void>(() => {});
 
   const timers = useRef<{
     fade: ReturnType<typeof setTimeout> | null;
@@ -54,6 +54,7 @@ export default function VideoSurfaceArea() {
   useEffect(() => {
     if (!hasMedia || paused) {
       setIdle(false);
+      wakeRef.current = () => {};
       return;
     }
 
@@ -61,19 +62,24 @@ export default function VideoSurfaceArea() {
     const arm = () => {
       setIdle(false);
       if (timer) clearTimeout(timer);
-      timer = setTimeout(() => setIdle(true), IDLE_AFTER_MS);
+      timer = setTimeout(() => {
+        setIdle(true);
+        wakeRef.current = arm;
+      }, IDLE_AFTER_MS);
     };
 
+    wakeRef.current = arm;
     arm();
     window.addEventListener("pointermove", arm, { passive: true });
     window.addEventListener("pointerdown", arm, { passive: true });
 
     return () => {
       if (timer) clearTimeout(timer);
+      wakeRef.current = () => {};
       window.removeEventListener("pointermove", arm);
       window.removeEventListener("pointerdown", arm);
     };
-  }, [hasMedia, paused, activity]);
+  }, [hasMedia, paused]);
 
   useEffect(
     () => () => {
@@ -136,13 +142,13 @@ export default function VideoSurfaceArea() {
         .catch(() => undefined);
     };
 
-    register("video-pointer-move", () => setActivity((value) => value + 1));
+    register("video-pointer-move", () => wakeRef.current());
     register("video-click", () => {
-      setActivity((value) => value + 1);
+      wakeRef.current();
       void togglePlayback();
     });
     register("video-double-click", () => {
-      setActivity((value) => value + 1);
+      wakeRef.current();
       void toggleFullscreen().catch(() => undefined);
     });
 

@@ -121,7 +121,7 @@ export default function SettingsDrawer() {
       tabIndex={-1}
       role="dialog"
       aria-label="Settings"
-      className="panel-surface animate-drawer-in relative z-10 my-2 mr-2 flex w-96 min-w-[17rem] max-w-[42vw] shrink-0 flex-col overflow-hidden rounded-2xl outline-none"
+      className="animate-drawer-in relative z-10 flex h-full w-96 min-w-[17rem] max-w-[42vw] shrink-0 flex-col overflow-hidden border-l border-line/60 bg-ink outline-none"
     >
       <header className="flex shrink-0 items-center justify-between gap-3 px-4 pb-2.5 pt-3.5">
         <div className="flex min-w-0 items-center gap-2">

@@ -111,8 +111,14 @@ path uses DWM blur-behind, which drops GDI/DXGI child content below a
 transparent WebView, leaving the video area desktop/blank. Above WebView2 it
 renders normally, stays clipped to the same top-level window when other apps
 cover the app, and follows native resizes on the same event loop. The window
-is configured with `transparent: false` and the app shell paints an opaque
-`void` background. Verified on Windows 11 with an HEVC + ASS file.
+is configured with `transparent: false` and an explicit opaque
+`backgroundColor` (`#07080a`), and the app shell, `html` and `body` all paint
+the opaque `void` background. WebView2's default window background is set to
+the same color so live resizes never expose a white surface. Settings is a
+flush, solid `ink` column with a single border, matching the folder sidebar;
+all panel surfaces are opaque (no `backdrop-filter`), which removes the
+expensive backdrop blur from the resize path. Verified on Windows 11 with an
+HEVC + ASS file.
 
 ### Linux
 
@@ -358,8 +364,9 @@ admin dashboard.
   amber `#f3a33a`, amber-hi `#ffc46b`, danger `#ef7361`, ok `#7ec99b`.
 - **Type:** Space Grotesk Variable for UI, JetBrains Mono Variable for
   timecodes, frame numbers, templates and filenames.
-- **Surfaces:** hairline borders, translucent panels with backdrop blur,
-  amber reserved for the primary action (capture) and focus.
+- **Surfaces:** hairline borders and solid panel/ink surfaces (no
+  translucency or backdrop blur); amber reserved for the primary action
+  (capture) and focus.
 - **Motion:** a 120 ms capture frame pulse on the window chrome, toast/drawer
   entry animations, a subtle
   skeleton shimmer and amber loading sweep, and a pulsing amber dot for
@@ -455,17 +462,21 @@ is opaque; the docked Settings column and the toast strip shrink the video
 viewport and the native surface follows via `set_video_bounds`; capturing shows
 the toast below the video with no white gap; clicking and double-clicking the
 native child toggle playback and fullscreen (fullscreen resizes the child
-through the window event path); the dark app-shell background prevents
-transparent gaps. The Linux GTK overlay remains unchanged and still needs a
-physical X11/Wayland session.
+through the window event path); the dark window/webview background prevents
+transparent gaps and resize flashes (a 48-frame live-resize probe showed no
+white frames). The Settings column is solid and flush with the sidebar, and
+the native palette surfaces no longer use backdrop blur. The engine still
+reports the optimized path on load (`vo=gpu`, `hwdec-current=d3d11va`,
+`demuxer-max-bytes=268435456` on this machine). The Linux GTK overlay remains
+unchanged and still needs a physical X11/Wayland session.
 
 Not verifiable in this environment, tracked explicitly:
 
 1. **Linux surface runtime** — the build and UI are now verified under WSLg and
    Xvfb; what remains is the video surface itself, which must be checked on a
    physical X11 and Wayland session with a GPU: video appears above the
-   backdrop, no blank NV12 frame, resize is smooth, drawer blur still
-   composites, NVIDIA fallback works. The folder sidebar is rendered as a solid
+   backdrop, no blank NV12 frame, resize is smooth, the docked drawer renders
+   solid, NVIDIA fallback works. The folder sidebar is rendered as a solid
    panel over the GTK overlay; its geometry/thumbnail path still needs a
    physical Linux session check.
 2. **Windows end-to-end with real libmpv** — verified locally with

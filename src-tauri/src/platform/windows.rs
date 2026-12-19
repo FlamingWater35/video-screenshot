@@ -247,6 +247,7 @@ extern "system" {
     fn ValidateRect(hwnd: Hwnd, rect: *const Rect) -> i32;
     fn FindWindowExW(parent: Hwnd, after: Hwnd, class_name: *const u16, title: *const u16) -> Hwnd;
     fn IsWindow(hwnd: Hwnd) -> i32;
+    fn IsWindowVisible(hwnd: Hwnd) -> i32;
     fn SetWindowLongPtrW(hwnd: Hwnd, index: i32, value: isize) -> isize;
     fn CallWindowProcW(proc: isize, hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize) -> isize;
     fn GetDoubleClickTime() -> u32;
@@ -718,7 +719,9 @@ fn sync_surface(parent: Hwnd, surface: Hwnd) {
         None => (0, 0, client_width.max(1), client_height.max(1)),
     };
     unsafe {
-        ShowWindow(surface, SW_SHOWNOACTIVATE);
+        if IsWindowVisible(surface) == 0 {
+            ShowWindow(surface, SW_SHOWNOACTIVATE);
+        }
         // HWND_TOP keeps the video above the WebView2 siblings; coordinates are
         // relative to the parent's client area for WS_CHILD windows.
         SetWindowPos(surface, 0, left, top, width, height, SWP_NOACTIVATE);
@@ -738,32 +741,36 @@ fn spawn_mpv_hook(surface: Hwnd) {
             if unsafe { IsWindow(surface) } == 0 {
                 break;
             }
-            hook_mpv_child(surface);
-            thread::sleep(Duration::from_millis(80));
+            let hooked = hook_mpv_child(surface);
+            // Poll quickly until mpv has created its output child, then only
+            // occasionally in case the child is recreated. This keeps the
+            // input thread from waking every 80 ms for the whole run.
+            thread::sleep(Duration::from_millis(if hooked { 1000 } else { 40 }));
         });
 }
 
-fn hook_mpv_child(surface: Hwnd) {
+fn hook_mpv_child(surface: Hwnd) -> bool {
     let class = wide("mpv");
     let child = unsafe { FindWindowExW(surface, 0, class.as_ptr(), std::ptr::null()) };
     if child == 0 {
-        return;
+        return false;
     }
     let Ok(mut hook) = MPV_HOOK.lock() else {
-        return;
+        return false;
     };
     if let Some((hooked, _)) = *hook {
         if hooked == child && unsafe { IsWindow(hooked) } != 0 {
-            return;
+            return true;
         }
     }
     let new_proc = mpv_child_wndproc as *const () as usize as isize;
     let previous = unsafe { SetWindowLongPtrW(child, GWLP_WNDPROC, new_proc) };
     if previous == 0 {
         tracing::debug!("could not subclass the mpv output window for mouse pass-through");
-        return;
+        return false;
     }
     *hook = Some((child, previous));
+    true
 }
 
 unsafe extern "system" fn mpv_child_wndproc(

@@ -302,6 +302,12 @@ Manual smoke test for playback/capture changes:
   size. There is no preview FBO or preview-scale percentage. Explicit
   `renderPath` values are honored (`d3d11` or `opengl`), and a failed explicit
   path also falls back so the window is never left blank.
+  Set the window's `backgroundColor` (`#07080a`) alongside `transparent:
+  false`, and keep the app shell, `html` and `body` opaque: resizing an
+  unpainted WebView2 otherwise flashes white. Keep panels solid without
+  `backdrop-filter`; the drawer is a flush `ink` column. Do not reintroduce
+  translucent chrome, and keep the engine `vo=gpu` / `hwdec=auto-safe` path
+  (the startup log reports `hwdec-current` and `demuxer-max-bytes`) intact.
 - **Linux:** the app builds and its GTK UI runs (verified in WSLg/Xvfb), but
   the `GtkOverlay` + `GtkGLArea` video surface is opt-in via
   `VIDEO_SCREENSHOT_LINUX_OVERLAY=1` and has not worked under software GL;

@@ -34,11 +34,12 @@
   body,
   #root {
     height: 100%;
+    background: var(--color-void);
   }
 
   body {
     margin: 0;
-    background: transparent;
+    background: var(--color-void);
     color: var(--color-text);
     font-family: var(--font-sans);
     font-feature-settings:
@@ -86,10 +87,8 @@
   }
 
   .panel-surface {
-    background: color-mix(in oklab, var(--color-panel) 93%, transparent);
-    border: 1px solid color-mix(in oklab, var(--color-line) 80%, transparent);
-    backdrop-filter: blur(22px) saturate(140%);
-    -webkit-backdrop-filter: blur(22px) saturate(140%);
+    background: var(--color-panel);
+    border: 1px solid var(--color-line);
     box-shadow:
       0 1px 0 0 rgba(255, 255, 255, 0.04) inset,
       0 24px 70px -30px rgba(0, 0, 0, 0.9);

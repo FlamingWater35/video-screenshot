@@ -536,6 +536,12 @@ fn dispatch(
                     media.height,
                     media.duration
                 );
+                tracing::info!(
+                    "playback path: vo={:?} hwdec-current={:?} cache-max={:?}",
+                    prop_string(mpv, "vo"),
+                    prop_string(mpv, "hwdec-current"),
+                    prop_i64(mpv, "demuxer-max-bytes")
+                );
                 emit(channel, PlayerEvent::Media(media));
             }
         }
