@@ -37,47 +37,56 @@ The engine is created once and leaked for the process lifetime
 (`&'static Mpv`). This keeps the Linux render context borrow-legal without
 self-referential structs and costs one handle.
 
-## 3. Rendering: transparent WebView over a native GPU surface
+## 3. Rendering: native GPU surface above the WebView, inside the app window
 
-The window is transparent. The React UI occupies the whole window; the video
-surface sits *behind* it, in the same OS window hierarchy.
+The window is opaque. The React UI occupies the whole window; on Windows the
+video surface is a native child window of the Tauri window placed *above*
+WebView2 and clipped to the video viewport. Nothing in the DOM can overlap
+that child, so chrome and feedback live in the surrounding layout.
 
 ```
 ┌──────────────────────────────────────────────┐
-│ Transparent WebView (React)                  │
-│  top bar · toasts · capture flash            │
+│ Tauri window (opaque)                        │
+│  WebView2 (React, below the video child)     │
+│   top bar · folder sidebar · transport       │
+│   docked settings column · toast strip       │
 │  ┌────────────────────────────────────────┐  │
-│  │ transparent video region               │  │
+│  │ native libmpv child HWND (above WebView)│ │
 │  └────────────────────────────────────────┘  │
-│  transport dock (auto-hiding)                │
-├──────────────────────────────────────────────┤
-│ libmpv GPU surface (same process/window)     │
 └──────────────────────────────────────────────┘
 ```
 
 Consequences that the UI must respect:
 
-- the video is *not* a DOM element; clicks/keys are handled by the
-  transparent `VideoSurfaceArea`, which sits between the top bar and the
-  transport dock in normal flow and reports its rectangle through
-  `set_video_bounds`,
-- overlays are ordinary DOM (backdrop blur, toasts, drawer), with no z-order
-  fight,
-- resize is atomic because the OS composites one window, and Rust forwards
-  window resize events to the surface instead of polling
-  `getBoundingClientRect`.
+- the video is *not* a DOM element; `VideoSurfaceArea` occupies the viewport
+  between the top bar, sidebar/settings columns and transport dock, reports its
+  rectangle through `set_video_bounds`, and shows/hides the child with
+  `set_video_visible`,
+- clicks, double-clicks and pointer movement over the child arrive from the
+  platform layer as `video-click`, `video-double-click` and
+  `video-pointer-move` Tauri events rather than as DOM events; the cursor idle
+  state is mirrored back with `set_video_cursor_hidden`,
+- overlays are ordinary DOM in normal flow (docked settings drawer, toast strip
+  above the transport dock, capture flash on the window frame), with no z-order
+  fight and no HTML painted over the video,
+- resizes of the window itself are handled synchronously from Rust
+  `Resized`/`ScaleFactorChanged` events using stored physical margins; the
+  `ResizeObserver` + `set_video_bounds` round-trip is only needed when the
+  layout changes (drawer, sidebar, toast strip).
 
 ### Windows
 
-1. **Auto/default path (D3D11):** create a borderless top-level `STATIC` window
-   (`WS_POPUP`, `WS_EX_TOOLWINDOW`, `WS_EX_NOACTIVATE`, `SS_BLACKRECT`), set
-   `vo=gpu`, `gpu-api=d3d11`, `screenshot-sw=yes`, and attach it through
-   `wid`. mpv renders directly into that window through Direct3D 11, so
-   hardware decoding (`d3d11va`) and output stay on the GPU. This is the
-   zero-copy path and the Windows default.
-2. **Compatibility path (OpenGL):** create a borderless top-level window with
-   its own WGL context, set `vo=libmpv`, and bind a libmpv `RenderContext`
-   (`AdvancedControl`). libmpv renders directly into the context at the
+1. **Auto/default path (D3D11):** create a child `STATIC` window
+   (`WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | SS_BLACKRECT`) of the
+   Tauri main window, set `vo=gpu`, `gpu-api=d3d11`, `screenshot-sw=yes`, and
+   attach it through `wid`. mpv renders directly into that child through
+   Direct3D 11, so hardware decoding (`d3d11va`) and output stay on the GPU.
+   This is the zero-copy path and the Windows default. mpv creates its own
+   `mpv` child inside the host; `windows.rs` subclasses that child after
+   attach to receive mouse gestures and forward them to React.
+2. **Compatibility path (OpenGL):** create a child window with its own WGL
+   context, set `vo=libmpv`, and bind a libmpv `RenderContext`
+   (`AdvancedControl`). libmpv renders directly into the child at the
    viewport's physical size; there is no offscreen preview FBO or preview
    percentage. `screenshot-sw=no` uses the render API's GPU readback for
    captures, which still writes native-resolution frames.
@@ -87,18 +96,23 @@ Consequences that the UI must respect:
    to D3D11. The fallback is logged and keeps the app usable instead of leaving
    a blank video area. The persisted `renderPath` is read from `settings.json`
    in Rust before the surface is created, so the choice applies at next launch.
-4. Keep the surface directly *behind* the transparent Tauri window
-   (`SetWindowPos(surface, app_hwnd, ...)`), sized to the app's client area
-   (`GetClientRect` + `ClientToScreen`, physical pixels).
-5. Re-sync on `WindowEvent::Resized` / `Moved` / `ScaleFactorChanged` /
-   `Focused(true)`, hide it while minimized, and destroy it on close.
+4. Keep the surface as a child of the Tauri window above WebView2
+   (`SetWindowPos(surface, HWND_TOP, left, top, ...)` with child-relative
+   coordinates) and store the viewport as physical `left/top/right/bottom`
+   margins from the parent's client rectangle. `set_bounds` converts the CSS
+   rectangle using the current scale factor; `set_visible` controls whether the
+   frontend currently has a ready frame.
+5. Re-sync on `WindowEvent::Resized` / `ScaleFactorChanged`, hide it while
+   minimized or loading/empty, and destroy it on close. Do not re-insert on
+   focus changes or position it from JS polling.
 
-The surface cannot be a child of the WebView2 window: Tauri's transparent
-window uses DWM blur-behind, and DWM drops GDI/DXGI child content from that
-composition, so the video area would show the desktop. A top-level window
-directly behind the transparent app *is* composited by DWM, so the WebView
-overlay keeps its toasts, transport bar and drawer while the video renders as
-a normal window underneath. Verified on Windows 11 with an HEVC + ASS file.
+The surface must not be placed *below* WebView2: Tauri's transparent-window
+path uses DWM blur-behind, which drops GDI/DXGI child content below a
+transparent WebView, leaving the video area desktop/blank. Above WebView2 it
+renders normally, stays clipped to the same top-level window when other apps
+cover the app, and follows native resizes on the same event loop. The window
+is configured with `transparent: false` and the app shell paints an opaque
+`void` background. Verified on Windows 11 with an HEVC + ASS file.
 
 ### Linux
 
@@ -277,7 +291,7 @@ thumbnails.
 The sidebar is an ordinary flex sibling of `VideoSurfaceArea`, so it shrinks
 the video area instead of covering it. On Windows that changes the element
 rectangle, the existing `ResizeObserver` calls `set_video_bounds`, and the
-native surface moves atomically with the webview.
+native child surface moves with the viewport.
 
 - **Listing.** `list_folder_videos(folder)` in `src-tauri/src/folder.rs` accepts
   only directories, reads immediate child files (no recursion), filters by the
@@ -323,7 +337,10 @@ perforations — instead of the `EmptyStage` greeting. The TopBar shows a pendin
 filename pill with skeleton metadata; `TransportBar` shows skeleton timecodes,
 a shimmering timeline, busy play/step controls and skeleton track/capture
 labels with `aria-busy` on the dock. The animation durations stay short so
-switching videos feels like one continuous surface.
+switching videos feels like one continuous surface. A `set_video_visible`
+effect hides the native Windows child whenever `hasMedia` is false (and on
+unmount), and `player_open_file` hides it before asking mpv to load the next
+file, so the loading/empty HTML is never covered by a stale frame.
 
 For a video launched from a file association, `bootstrap()` resolves the
 startup file before the first React paint and sets `loading` immediately, so
@@ -343,13 +360,15 @@ admin dashboard.
   timecodes, frame numbers, templates and filenames.
 - **Surfaces:** hairline borders, translucent panels with backdrop blur,
   amber reserved for the primary action (capture) and focus.
-- **Motion:** a 120 ms capture flash, toast/drawer entry animations, a subtle
+- **Motion:** a 120 ms capture frame pulse on the window chrome, toast/drawer
+  entry animations, a subtle
   skeleton shimmer and amber loading sweep, and a pulsing amber dot for
   "capturing"; all disabled under `prefers-reduced-motion`.
 - **Empty state:** a centered editorial slate with a film-strip sprocket rule
   and instructions instead of a blank window.
-- **Chrome:** auto-hiding transport dock (pinned while paused, hovering,
-  seeking, drawer open), custom scrubber with frame-accurate release, hover
+- **Chrome:** a docked right-hand settings column that shrinks the video area,
+  a toast strip above the transport dock (outside the video), and a fixed
+  transport dock with a custom scrubber, frame-accurate release, hover
   timestamp, and keyboard hints rendered as keycaps.
 
 The app icon (generated by `scripts/generate-icons.py`) is the same language:
@@ -430,6 +449,15 @@ dock and capture buttons, and the ready state follows; the static layout was
 reviewed from a WebView2 screenshot. The stage backdrop is opaque from the
 first frame; only the loading card fades in, so the native surface never shows
 through during a switch.
+Windows child-surface embedding was verified live with `test_video.mkv`:
+the video renders in a `WS_CHILD` surface above WebView2 while the app window
+is opaque; the docked Settings column and the toast strip shrink the video
+viewport and the native surface follows via `set_video_bounds`; capturing shows
+the toast below the video with no white gap; clicking and double-clicking the
+native child toggle playback and fullscreen (fullscreen resizes the child
+through the window event path); the dark app-shell background prevents
+transparent gaps. The Linux GTK overlay remains unchanged and still needs a
+physical X11/Wayland session.
 
 Not verifiable in this environment, tracked explicitly:
 

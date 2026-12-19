@@ -12,12 +12,12 @@ export default function AppShell() {
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <FolderSidebar />
         <VideoSurfaceArea />
+        <SettingsDrawer />
       </div>
+      <CaptureToastStack />
       <TransportBar />
 
       <CaptureFlash />
-      <SettingsDrawer />
-      <CaptureToastStack />
     </div>
   );
 }

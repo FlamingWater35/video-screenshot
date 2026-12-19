@@ -2,7 +2,6 @@ import { AlertTriangle, Camera, FolderOpen, Info, X } from "lucide-react";
 
 import { cn } from "@/components/ui/primitives";
 import { revealItem } from "@/lib/bridge";
-import { useSettingsStore } from "@/stores/settingsStore";
 import type { Toast, ToastKind } from "@/stores/uiStore";
 import { useUiStore } from "@/stores/uiStore";
 
@@ -39,7 +38,7 @@ function ToastItem({ toast }: { toast: Toast }) {
   return (
     <div
       className={cn(
-        "panel-surface animate-toast-in pointer-events-auto rounded-xl border-l-2 py-2.5 pl-3 pr-2.5",
+        "panel-surface animate-toast-in pointer-events-auto w-[320px] max-w-[calc(100vw-24px)] shrink-0 rounded-xl border-l-2 py-2.5 pl-3 pr-2.5",
         accent.border,
       )}
     >
@@ -114,18 +113,14 @@ function ToastItem({ toast }: { toast: Toast }) {
 
 export default function CaptureToastStack() {
   const toasts = useUiStore((state) => state.toasts);
-  const drawerOpen = useSettingsStore((state) => state.drawerOpen);
   const visible = toasts.slice(-3);
+  if (visible.length === 0) return null;
 
   return (
     <div
       aria-live="polite"
       aria-label="Notifications"
-      className={cn(
-        "pointer-events-none fixed bottom-[112px] z-40 flex w-[340px] max-w-[calc(100vw-24px)] flex-col gap-2 transition-[right] duration-300 ease-out",
-        "right-4",
-        drawerOpen && "md:right-[400px]",
-      )}
+      className="relative z-30 flex shrink-0 flex-wrap items-stretch justify-end gap-2 px-3 pb-2"
     >
       {visible.map((toast) => (
         <ToastItem key={toast.id} toast={toast} />

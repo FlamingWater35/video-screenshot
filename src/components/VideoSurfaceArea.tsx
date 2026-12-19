@@ -1,12 +1,13 @@
 import { Pause, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
+import { listen } from "@tauri-apps/api/event";
 
 import EmptyStage from "./EmptyStage";
 import DemoStill from "./DemoStill";
 import LoadingStage from "./LoadingStage";
 import { cn } from "@/components/ui/primitives";
-import { isDemo, setVideoBounds } from "@/lib/bridge";
+import { isDemo, setVideoBounds, setVideoCursorHidden, setVideoVisible } from "@/lib/bridge";
 import { toggleFullscreen, togglePlayback } from "@/lib/playerController";
 import { usePlayerStore } from "@/stores/playerStore";
 
@@ -38,6 +39,7 @@ export default function VideoSurfaceArea() {
   const loading = status === "loading";
 
   const [idle, setIdle] = useState(false);
+  const [activity, setActivity] = useState(0);
   const [glyph, setGlyph] = useState<GlyphState | null>(null);
   const [glyphVisible, setGlyphVisible] = useState(false);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -71,7 +73,7 @@ export default function VideoSurfaceArea() {
       window.removeEventListener("pointermove", arm);
       window.removeEventListener("pointerdown", arm);
     };
-  }, [hasMedia, paused]);
+  }, [hasMedia, paused, activity]);
 
   useEffect(
     () => () => {
@@ -87,8 +89,8 @@ export default function VideoSurfaceArea() {
     setGlyphVisible(false);
   }, [loading]);
 
-  // The native video surface is a separate OS window behind the transparent
-  // webview, so it must track this element's rectangle instead of the window.
+  // The native video surface is a child window above the webview, so it must
+  // track this element's rectangle instead of filling the whole window.
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
@@ -107,6 +109,57 @@ export default function VideoSurfaceArea() {
       window.removeEventListener("resize", report);
     };
   }, []);
+
+  // The native surface sits above the webview inside this rectangle, so it has
+  // to leave while the HTML loading/empty stage owns the viewport.
+  useEffect(() => {
+    void setVideoVisible(hasMedia);
+    return () => {
+      void setVideoVisible(false);
+    };
+  }, [hasMedia]);
+
+  // Native mouse gestures come from the platform layer because the child
+  // surface covers this element and owns the pointer.
+  useEffect(() => {
+    if (isDemo) return;
+    let disposed = false;
+    const unlisteners: Array<() => void> = [];
+    const register = (name: string, handler: () => void): void => {
+      void listen(name, () => {
+        if (!disposed) handler();
+      })
+        .then((unlisten) => {
+          if (disposed) unlisten();
+          else unlisteners.push(unlisten);
+        })
+        .catch(() => undefined);
+    };
+
+    register("video-pointer-move", () => setActivity((value) => value + 1));
+    register("video-click", () => {
+      setActivity((value) => value + 1);
+      void togglePlayback();
+    });
+    register("video-double-click", () => {
+      setActivity((value) => value + 1);
+      void toggleFullscreen().catch(() => undefined);
+    });
+
+    return () => {
+      disposed = true;
+      for (const unlisten of unlisteners) unlisten();
+    };
+  }, []);
+
+  // Keep the native cursor in sync with the idle timer above.
+  useEffect(() => {
+    if (isDemo) return;
+    void setVideoCursorHidden(hasMedia && idle);
+    return () => {
+      void setVideoCursorHidden(false);
+    };
+  }, [hasMedia, idle]);
 
   const showGlyph = (x: number, y: number, wasPaused: boolean) => {
     if (timers.current.fade) clearTimeout(timers.current.fade);
@@ -158,7 +211,7 @@ export default function VideoSurfaceArea() {
         <EmptyStage />
       )}
 
-      {glyph ? (
+      {isDemo && glyph ? (
         <span
           key={glyph.id}
           aria-hidden="true"

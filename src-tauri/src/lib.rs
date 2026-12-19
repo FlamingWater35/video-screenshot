@@ -49,6 +49,8 @@ pub fn run() {
             commands::list_folder_videos,
             commands::get_video_thumbnail,
             commands::set_video_bounds,
+            commands::set_video_visible,
+            commands::set_video_cursor_hidden,
             commands::player_set_channel,
             commands::player_open_file,
             commands::player_toggle_pause,

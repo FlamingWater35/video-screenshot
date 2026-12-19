@@ -1,12 +1,11 @@
 //! Windows surface embedding.
 //!
-//! A transparent WebView2 window cannot host a native video child: DWM's
-//! blur-behind composition drops GDI/DXGI child content, so the video area
-//! shows the desktop instead of the video. The Windows backend therefore
-//! renders libmpv into a borderless top-level window that sits directly
-//! *behind* the Tauri window. The transparent WebView above it is the overlay
-//! layer, so the transport bars and toasts float over the video while the
-//! video itself is composited by DWM as a normal window.
+//! DWM's blur-behind composition drops native child content placed *below* a
+//! transparent WebView2, so the video surface is a child of the Tauri window
+//! and sits on top of WebView2, clipped to the video viewport. Everything
+//! interactive lives outside that rectangle (or passes mouse hit-testing
+//! through): the top bar, transport dock, docked settings column and toast
+//! strip are part of the normal layout rather than overlays over the video.
 //!
 //! The default path is `vo=gpu` + `wid`: mpv renders through Direct3D 11 into
 //! the surface window, so the decoder hand-off is zero-copy (`d3d11va`) and
@@ -16,19 +15,21 @@
 //! decoded frame in both paths. Auto prefers D3D11 and falls back to WGL if
 //! the D3D11 surface cannot be attached.
 //!
-//! The surface is repositioned from Rust window events (never polled from JS)
-//! and re-inserted behind the app window whenever the app is focused, so the
-//! two windows always move together.
+//! The viewport is stored as margins from the parent's client edges, so native
+//! window resizes track synchronously on the UI thread; the webview only
+//! reports bounds when the layout itself changes (drawer, sidebar, toast).
 
 use std::cell::RefCell;
 use std::ffi::{c_char, c_void, CString, OsString};
 use std::os::windows::ffi::OsStrExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Once};
+use std::thread;
+use std::time::Duration;
 
 use libmpv2::render::{OpenGLInitParams, RenderContext, RenderParam, RenderParamApiType};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use tauri::{AppHandle, Manager, WebviewWindow, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WindowEvent};
 
 use crate::engine::MpvEngine;
 use crate::error::AppError;
@@ -38,16 +39,35 @@ type Hdc = *mut c_void;
 type Hglrc = *mut c_void;
 
 #[derive(Clone, Copy)]
-struct Bounds {
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
+struct Insets {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
 }
 
-/// CSS-pixel rectangle of the webview's video viewport.
-static BOUNDS: Mutex<Option<Bounds>> = Mutex::new(None);
+/// Physical-pixel margins from the parent client edges to the video viewport.
+static INSETS: Mutex<Option<Insets>> = Mutex::new(None);
 static SURFACE: Mutex<Option<Hwnd>> = Mutex::new(None);
+/// Whether the frontend currently has a ready video to show.
+static VISIBLE: AtomicBool = AtomicBool::new(false);
+/// Original mpv output child window proc, used to receive video gestures.
+static MPV_HOOK: Mutex<Option<(Hwnd, isize)>> = Mutex::new(None);
+/// The main window used to forward native video mouse gestures to React.
+static MAIN_WINDOW: Mutex<Option<WebviewWindow>> = Mutex::new(None);
+static HIDE_CURSOR: AtomicBool = AtomicBool::new(false);
+static LAST_POINTER_MOVE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+#[derive(Default)]
+struct ClickState {
+    last_click: Option<(std::time::Instant, i32, i32)>,
+    suppress_up: bool,
+}
+
+static CLICK_STATE: Mutex<ClickState> = Mutex::new(ClickState {
+    last_click: None,
+    suppress_up: false,
+});
 
 thread_local! {
     static RENDER_STATE: RefCell<Option<RenderState>> = const { RefCell::new(None) };
@@ -61,12 +81,12 @@ struct RenderState {
     pending: Arc<AtomicBool>,
 }
 
-const WS_POPUP: u32 = 0x8000_0000;
+const WS_CHILD: u32 = 0x4000_0000;
 const WS_VISIBLE: u32 = 0x1000_0000;
+const WS_CLIPSIBLINGS: u32 = 0x0400_0000;
+const WS_CLIPCHILDREN: u32 = 0x0200_0000;
 /// Paint the idle GDI fallback surface black instead of showing the desktop.
 const SS_BLACKRECT: u32 = 0x0000_0004;
-const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
-const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
 const SWP_NOACTIVATE: u32 = 0x0010;
 const SW_SHOWNOACTIVATE: i32 = 4;
 const SW_HIDE: i32 = 0;
@@ -75,9 +95,17 @@ const WM_DESTROY: u32 = 0x0002;
 const WM_SIZE: u32 = 0x0005;
 const WM_PAINT: u32 = 0x000f;
 const WM_ERASEBKGND: u32 = 0x0014;
+const WM_SETCURSOR: u32 = 0x0020;
+const WM_MOUSEACTIVATE: u32 = 0x0021;
+const WM_MOUSEMOVE: u32 = 0x0200;
+const WM_LBUTTONDOWN: u32 = 0x0201;
+const WM_LBUTTONUP: u32 = 0x0202;
+const WM_LBUTTONDBLCLK: u32 = 0x0203;
 const WM_NCHITTEST: u32 = 0x0084;
 const WM_APP_RENDER: u32 = 0x8001;
-const HTTRANSPARENT: isize = -1;
+const HTCLIENT: isize = 1;
+const MA_NOACTIVATE: isize = 3;
+const GWLP_WNDPROC: i32 = -4;
 
 const PFD_DOUBLEBUFFER: u32 = 0x0000_0001;
 const PFD_DRAW_TO_WINDOW: u32 = 0x0000_0004;
@@ -102,13 +130,6 @@ impl Rect {
         right: 0,
         bottom: 0,
     };
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Point {
-    x: i32,
-    y: i32,
 }
 
 #[repr(C)]
@@ -193,7 +214,6 @@ struct WndClassExW {
 #[link(name = "user32")]
 extern "system" {
     fn GetClientRect(hwnd: Hwnd, rect: *mut Rect) -> i32;
-    fn ClientToScreen(hwnd: Hwnd, point: *mut Point) -> i32;
     fn CreateWindowExW(
         ex_style: u32,
         class_name: *const u16,
@@ -225,6 +245,14 @@ extern "system" {
     fn GetDC(hwnd: Hwnd) -> Hdc;
     fn ReleaseDC(hwnd: Hwnd, hdc: Hdc) -> i32;
     fn ValidateRect(hwnd: Hwnd, rect: *const Rect) -> i32;
+    fn FindWindowExW(parent: Hwnd, after: Hwnd, class_name: *const u16, title: *const u16) -> Hwnd;
+    fn IsWindow(hwnd: Hwnd) -> i32;
+    fn SetWindowLongPtrW(hwnd: Hwnd, index: i32, value: isize) -> isize;
+    fn CallWindowProcW(proc: isize, hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize) -> isize;
+    fn GetDoubleClickTime() -> u32;
+    fn GetSystemMetrics(index: i32) -> i32;
+    fn SetCursor(cursor: isize) -> isize;
+    fn LoadCursorW(instance: isize, name: *const u16) -> isize;
 }
 
 #[link(name = "gdi32")]
@@ -258,6 +286,11 @@ pub fn attach(app: &AppHandle, engine: &MpvEngine) -> Result<(), AppError> {
         .get_webview_window("main")
         .ok_or_else(|| AppError::Internal("main window is missing".to_string()))?;
 
+    VISIBLE.store(false, Ordering::SeqCst);
+    HIDE_CURSOR.store(false, Ordering::SeqCst);
+    if let Ok(mut slot) = MAIN_WINDOW.lock() {
+        *slot = Some(window.clone());
+    }
     let parent = parent_hwnd(&window)?;
     let surface = match engine.render_path().as_str() {
         "opengl" => match try_attach_render(parent, engine) {
@@ -289,10 +322,9 @@ pub fn attach(app: &AppHandle, engine: &MpvEngine) -> Result<(), AppError> {
     if let Ok(mut slot) = SURFACE.lock() {
         *slot = Some(surface);
     }
-    sync_surface(&window, parent, surface);
-    unsafe {
-        ShowWindow(surface, SW_SHOWNOACTIVATE);
-    }
+    // Stay hidden until the frontend reports that a frame is ready. Loading
+    // and empty stages are HTML and must not be covered by a stale surface.
+    sync_surface(parent, surface);
 
     install_events(&window, parent, surface);
     Ok(())
@@ -306,22 +338,65 @@ pub fn set_bounds(
     width: f64,
     height: f64,
 ) -> Result<(), AppError> {
-    if let Ok(mut slot) = BOUNDS.lock() {
-        *slot = Some(Bounds {
-            x,
-            y,
-            width,
-            height,
-        });
-    }
-
     let window = app
         .get_webview_window("main")
         .ok_or_else(|| AppError::Internal("main window is missing".to_string()))?;
     let parent = parent_hwnd(&window)?;
+    let mut rect = Rect::EMPTY;
+    unsafe {
+        GetClientRect(parent, &mut rect);
+    }
+    let client_width = rect.right - rect.left;
+    let client_height = rect.bottom - rect.top;
+    if client_width > 0 && client_height > 0 {
+        let scale = window.scale_factor().unwrap_or(1.0);
+        let left = (x * scale).round().max(0.0) as i32;
+        let top = (y * scale).round().max(0.0) as i32;
+        let pixel_width = (width * scale).round().max(0.0) as i32;
+        let pixel_height = (height * scale).round().max(0.0) as i32;
+        let right = (client_width - left - pixel_width).max(0);
+        let bottom = (client_height - top - pixel_height).max(0);
+        if let Ok(mut slot) = INSETS.lock() {
+            *slot = Some(Insets {
+                left,
+                top,
+                right,
+                bottom,
+            });
+        }
+    }
     let surface = SURFACE.lock().ok().and_then(|slot| *slot);
     if let Some(surface) = surface {
-        sync_surface(&window, parent, surface);
+        sync_surface(parent, surface);
+    }
+    Ok(())
+}
+
+/// Shows or hides the native surface while loading, on the empty stage, or
+/// when the webview takes over the viewport.
+pub fn set_visible(app: &AppHandle, visible: bool) -> Result<(), AppError> {
+    VISIBLE.store(visible, Ordering::SeqCst);
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| AppError::Internal("main window is missing".to_string()))?;
+    let parent = parent_hwnd(&window)?;
+    if let Some(surface) = SURFACE.lock().ok().and_then(|slot| *slot) {
+        sync_surface(parent, surface);
+    }
+    Ok(())
+}
+
+/// Hides the cursor over the native video child while playback is idle, in
+/// step with the same behaviour the webview area had before the child window
+/// covered it.
+pub fn set_cursor_hidden(_app: &AppHandle, hidden: bool) -> Result<(), AppError> {
+    HIDE_CURSOR.store(hidden, Ordering::SeqCst);
+    unsafe {
+        if hidden {
+            SetCursor(0);
+        } else {
+            SetCursor(LoadCursorW(0, 32512 as *const u16));
+        }
     }
     Ok(())
 }
@@ -332,6 +407,8 @@ pub fn set_bounds(
 /// thread). Safe to call repeatedly: the surface is taken out of the global
 /// slot first, so a later `WindowEvent::Destroyed` is a no-op.
 pub fn teardown() {
+    VISIBLE.store(false, Ordering::SeqCst);
+    HIDE_CURSOR.store(false, Ordering::SeqCst);
     let surface = SURFACE.lock().ok().and_then(|mut slot| slot.take());
     if let Some(surface) = surface {
         unsafe {
@@ -339,20 +416,20 @@ pub fn teardown() {
             DestroyWindow(surface);
         }
     }
+    if let Ok(mut hook) = MPV_HOOK.lock() {
+        *hook = None;
+    }
+    if let Ok(mut window) = MAIN_WINDOW.lock() {
+        *window = None;
+    }
 }
 
 fn install_events(window: &WebviewWindow, parent: Hwnd, surface: Hwnd) {
-    let app_window = window.clone();
     window.on_window_event(move |event| match event {
-        WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
-            sync_surface(&app_window, parent, surface);
-        }
-        WindowEvent::ScaleFactorChanged { .. } => {
-            sync_surface(&app_window, parent, surface);
-        }
-        WindowEvent::Focused(true) => {
-            // Focusing the app raises it; put the video straight back behind.
-            sync_surface(&app_window, parent, surface);
+        WindowEvent::Resized(_)
+        | WindowEvent::Moved(_)
+        | WindowEvent::ScaleFactorChanged { .. } => {
+            sync_surface(parent, surface);
         }
         WindowEvent::Destroyed => teardown(),
         _ => {}
@@ -403,6 +480,7 @@ fn attach_d3d11(parent: Hwnd, engine: &MpvEngine) -> Result<Hwnd, AppError> {
         }
         return Err(error);
     }
+    spawn_mpv_hook(surface);
     Ok(surface)
 }
 
@@ -419,15 +497,15 @@ fn create_render_surface(parent: Hwnd) -> Result<Hwnd, AppError> {
 
     let surface = unsafe {
         CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            0,
             class.as_ptr(),
             title.as_ptr(),
-            WS_POPUP | WS_VISIBLE,
+            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
             0,
             0,
             width,
             height,
-            0,
+            parent,
             0,
             instance,
             std::ptr::null_mut(),
@@ -440,8 +518,8 @@ fn create_render_surface(parent: Hwnd) -> Result<Hwnd, AppError> {
     }
 
     unsafe {
-        // Insert behind the app window and pin the size to its client area.
-        SetWindowPos(surface, parent, 0, 0, width, height, SWP_NOACTIVATE);
+        // Keep the surface above WebView2 inside the app window.
+        SetWindowPos(surface, 0, 0, 0, width, height, SWP_NOACTIVATE);
     }
 
     Ok(surface)
@@ -580,15 +658,15 @@ fn create_gpu_surface(parent: Hwnd) -> Result<Hwnd, AppError> {
 
     let surface = unsafe {
         CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            0,
             class.as_ptr(),
             title.as_ptr(),
-            WS_POPUP | WS_VISIBLE | SS_BLACKRECT,
+            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | SS_BLACKRECT,
             0,
             0,
             width,
             height,
-            0,
+            parent,
             0,
             0,
             std::ptr::null_mut(),
@@ -601,53 +679,223 @@ fn create_gpu_surface(parent: Hwnd) -> Result<Hwnd, AppError> {
     }
 
     unsafe {
-        // Insert behind the app window and pin the size to its client area.
-        SetWindowPos(surface, parent, 0, 0, width, height, SWP_NOACTIVATE);
+        // Keep the surface above WebView2 inside the app window.
+        SetWindowPos(surface, 0, 0, 0, width, height, SWP_NOACTIVATE);
     }
 
     Ok(surface)
 }
 
-/// Moves the video window under the app's client area, directly behind it.
-fn sync_surface(window: &WebviewWindow, parent: Hwnd, surface: Hwnd) {
-    let Ok(size) = window.inner_size() else {
-        return;
-    };
-    if size.width == 0 || size.height == 0 {
-        // Minimized: the surface must not float on its own.
+/// Positions the native child inside the app's client area. Resizes use the
+/// stored margins directly on the UI thread; no JS round-trip is needed.
+fn sync_surface(parent: Hwnd, surface: Hwnd) {
+    if !VISIBLE.load(Ordering::SeqCst) {
         unsafe {
             ShowWindow(surface, SW_HIDE);
         }
         return;
     }
-    let scale = window.scale_factor().unwrap_or(1.0);
-    let (offset_x, offset_y, width, height) = match BOUNDS.lock().ok().and_then(|slot| *slot) {
-        Some(bounds) => (
-            (bounds.x * scale).round() as i32,
-            (bounds.y * scale).round() as i32,
-            (bounds.width * scale).round() as i32,
-            (bounds.height * scale).round() as i32,
+    let mut client = Rect::EMPTY;
+    unsafe {
+        GetClientRect(parent, &mut client);
+    }
+    let client_width = client.right - client.left;
+    let client_height = client.bottom - client.top;
+    if client_width <= 0 || client_height <= 0 {
+        // Minimized: hide the surface with the window.
+        unsafe {
+            ShowWindow(surface, SW_HIDE);
+        }
+        return;
+    }
+    let (left, top, width, height) = match INSETS.lock().ok().and_then(|slot| *slot) {
+        Some(insets) => (
+            insets.left.max(0),
+            insets.top.max(0),
+            (client_width - insets.left - insets.right).max(1),
+            (client_height - insets.top - insets.bottom).max(1),
         ),
-        None => (0, 0, size.width as i32, size.height as i32),
+        None => (0, 0, client_width.max(1), client_height.max(1)),
     };
-    let width = width.max(1);
-    let height = height.max(1);
-    let mut origin = Point { x: 0, y: 0 };
     unsafe {
         ShowWindow(surface, SW_SHOWNOACTIVATE);
-        ClientToScreen(parent, &mut origin);
-        SetWindowPos(
-            surface,
-            parent,
-            origin.x + offset_x,
-            origin.y + offset_y,
-            width,
-            height,
-            SWP_NOACTIVATE,
-        );
+        // HWND_TOP keeps the video above the WebView2 siblings; coordinates are
+        // relative to the parent's client area for WS_CHILD windows.
+        SetWindowPos(surface, 0, left, top, width, height, SWP_NOACTIVATE);
         // WM_SIZE normally triggers the redraw, but explicitly requesting one
         // also covers resizes where the size did not change (e.g. DPI move).
         PostMessageW(surface, WM_APP_RENDER, 0, 0);
+    }
+}
+
+/// mpv creates its own output child below the `wid` host on the D3D11 path.
+/// Make that child click-through so the transparent WebView beneath the video
+/// still receives click, double-click, hover and cursor events.
+fn spawn_mpv_hook(surface: Hwnd) {
+    let _ = thread::Builder::new()
+        .name("mpv-input-hook".to_string())
+        .spawn(move || loop {
+            if unsafe { IsWindow(surface) } == 0 {
+                break;
+            }
+            hook_mpv_child(surface);
+            thread::sleep(Duration::from_millis(80));
+        });
+}
+
+fn hook_mpv_child(surface: Hwnd) {
+    let class = wide("mpv");
+    let child = unsafe { FindWindowExW(surface, 0, class.as_ptr(), std::ptr::null()) };
+    if child == 0 {
+        return;
+    }
+    let Ok(mut hook) = MPV_HOOK.lock() else {
+        return;
+    };
+    if let Some((hooked, _)) = *hook {
+        if hooked == child && unsafe { IsWindow(hooked) } != 0 {
+            return;
+        }
+    }
+    let new_proc = mpv_child_wndproc as *const () as usize as isize;
+    let previous = unsafe { SetWindowLongPtrW(child, GWLP_WNDPROC, new_proc) };
+    if previous == 0 {
+        tracing::debug!("could not subclass the mpv output window for mouse pass-through");
+        return;
+    }
+    *hook = Some((child, previous));
+}
+
+unsafe extern "system" fn mpv_child_wndproc(
+    hwnd: Hwnd,
+    msg: u32,
+    wparam: usize,
+    lparam: isize,
+) -> isize {
+    if let Some(result) = handle_video_mouse(msg, lparam) {
+        return result;
+    }
+    match msg {
+        WM_NCHITTEST => HTCLIENT,
+        WM_MOUSEACTIVATE => MA_NOACTIVATE,
+        WM_SETCURSOR => {
+            set_video_cursor();
+            1
+        }
+        _ => {
+            let original = MPV_HOOK
+                .lock()
+                .ok()
+                .and_then(|slot| *slot)
+                .filter(|(hooked, _)| *hooked == hwnd)
+                .map(|(_, proc)| proc);
+            match original {
+                Some(proc) => CallWindowProcW(proc, hwnd, msg, wparam, lparam),
+                None => DefWindowProcW(hwnd, msg, wparam, lparam),
+            }
+        }
+    }
+}
+
+fn set_video_cursor() {
+    unsafe {
+        if HIDE_CURSOR.load(Ordering::SeqCst) {
+            SetCursor(0);
+        } else {
+            SetCursor(LoadCursorW(0, 32512 as *const u16));
+        }
+    }
+}
+
+/// Translates mouse gestures on a native video surface into the same actions
+/// the webview stage handler performs, and keeps keyboard focus on the
+/// webview. Mouse movement also wakes the webview's idle-cursor timer.
+fn handle_video_mouse(msg: u32, lparam: isize) -> Option<isize> {
+    match msg {
+        WM_MOUSEMOVE => {
+            emit_pointer_move();
+            Some(0)
+        }
+        WM_LBUTTONDOWN => {
+            let x = (lparam & 0xffff) as i16 as i32;
+            let y = ((lparam >> 16) & 0xffff) as i16 as i32;
+            let now = std::time::Instant::now();
+            let double_click_time = Duration::from_millis(unsafe { GetDoubleClickTime() } as u64);
+            let tolerance_x = (unsafe { GetSystemMetrics(36) } / 2).max(4);
+            let tolerance_y = (unsafe { GetSystemMetrics(37) } / 2).max(4);
+            let is_double = CLICK_STATE
+                .lock()
+                .ok()
+                .and_then(|state| state.last_click)
+                .is_some_and(|(then, last_x, last_y)| {
+                    now.duration_since(then) <= double_click_time
+                        && (x - last_x).abs() <= tolerance_x
+                        && (y - last_y).abs() <= tolerance_y
+                });
+            if let Ok(mut state) = CLICK_STATE.lock() {
+                if is_double {
+                    state.last_click = None;
+                    state.suppress_up = true;
+                } else {
+                    state.last_click = Some((now, x, y));
+                    state.suppress_up = false;
+                }
+            }
+            if is_double {
+                emit_video_event("video-double-click", true);
+            }
+            Some(0)
+        }
+        WM_LBUTTONDBLCLK => {
+            if let Ok(mut state) = CLICK_STATE.lock() {
+                state.last_click = None;
+                state.suppress_up = true;
+            }
+            emit_video_event("video-double-click", true);
+            Some(0)
+        }
+        WM_LBUTTONUP => {
+            let suppressed = CLICK_STATE
+                .lock()
+                .ok()
+                .map(|mut state| {
+                    let suppress = state.suppress_up;
+                    state.suppress_up = false;
+                    suppress
+                })
+                .unwrap_or(false);
+            if !suppressed {
+                emit_video_event("video-click", true);
+            }
+            Some(0)
+        }
+        _ => None,
+    }
+}
+
+fn emit_pointer_move() {
+    let now = std::time::Instant::now();
+    let Ok(mut last) = LAST_POINTER_MOVE.lock() else {
+        return;
+    };
+    if last.is_some_and(|previous| now.duration_since(previous) < Duration::from_millis(80)) {
+        return;
+    }
+    *last = Some(now);
+    drop(last);
+    emit_video_event("video-pointer-move", false);
+}
+
+fn emit_video_event(name: &str, focus_webview: bool) {
+    let Ok(window) = MAIN_WINDOW.lock() else {
+        return;
+    };
+    let Some(window) = window.as_ref() else {
+        return;
+    };
+    let _ = window.emit(name, ());
+    if focus_webview {
+        let _ = window.set_focus();
     }
 }
 
@@ -684,6 +932,9 @@ unsafe extern "system" fn surface_wndproc(
     wparam: usize,
     lparam: isize,
 ) -> isize {
+    if let Some(result) = handle_video_mouse(msg, lparam) {
+        return result;
+    }
     match msg {
         WM_APP_RENDER | WM_SIZE => {
             render_surface(hwnd);
@@ -695,7 +946,12 @@ unsafe extern "system" fn surface_wndproc(
             0
         }
         WM_ERASEBKGND => 1,
-        WM_NCHITTEST => HTTRANSPARENT,
+        WM_NCHITTEST => HTCLIENT,
+        WM_MOUSEACTIVATE => MA_NOACTIVATE,
+        WM_SETCURSOR => {
+            set_video_cursor();
+            1
+        }
         WM_DESTROY => {
             destroy_render_state(hwnd);
             DefWindowProcW(hwnd, msg, wparam, lparam)

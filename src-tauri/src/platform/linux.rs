@@ -234,5 +234,15 @@ pub fn set_bounds(
     Ok(())
 }
 
+/// The GTK overlay is part of the window tree and follows the viewport widget;
+/// loading and empty stages replace it in the layout already.
+pub fn set_visible(_app: &AppHandle, _visible: bool) -> Result<(), AppError> {
+    Ok(())
+}
+
+pub fn set_cursor_hidden(_app: &AppHandle, _hidden: bool) -> Result<(), AppError> {
+    Ok(())
+}
+
 /// The GTK overlay is owned by the window and cleaned up with it.
 pub fn teardown() {}

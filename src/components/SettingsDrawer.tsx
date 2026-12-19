@@ -116,101 +116,97 @@ export default function SettingsDrawer() {
     );
 
   return (
-    <>
-      <div aria-hidden onClick={close} className="fixed inset-x-0 top-16 bottom-[120px] z-30" />
+    <section
+      ref={panelRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-label="Settings"
+      className="panel-surface animate-drawer-in relative z-10 my-2 mr-2 flex w-96 min-w-[17rem] max-w-[42vw] shrink-0 flex-col overflow-hidden rounded-2xl outline-none"
+    >
+      <header className="flex shrink-0 items-center justify-between gap-3 px-4 pb-2.5 pt-3.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <h2 className="text-[0.9375rem] font-semibold leading-none tracking-[-0.01em] text-text">
+            Settings
+          </h2>
+          <span className="rounded-[4px] border border-line/70 bg-white/[0.03] px-1.5 py-[3px] font-mono text-[0.5625rem] uppercase leading-none tracking-[0.16em] text-faint">
+            {badge}
+          </span>
+        </div>
+        <IconButton label="Close settings" onClick={close} className="h-7 w-7">
+          <X size={15} strokeWidth={2} />
+        </IconButton>
+      </header>
 
-      <section
-        ref={panelRef}
-        tabIndex={-1}
-        role="dialog"
-        aria-label="Settings"
-        className="panel-surface animate-drawer-in fixed right-3 top-16 bottom-[120px] z-40 flex w-96 max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl outline-none"
+      <div
+        role="tablist"
+        aria-label="Settings sections"
+        className="flex shrink-0 items-center gap-1 border-b border-line/60 px-3 pb-2"
       >
-        <header className="flex shrink-0 items-center justify-between gap-3 px-4 pb-2.5 pt-3.5">
-          <div className="flex min-w-0 items-center gap-2">
-            <h2 className="text-[0.9375rem] font-semibold leading-none tracking-[-0.01em] text-text">
-              Settings
-            </h2>
-            <span className="rounded-[4px] border border-line/70 bg-white/[0.03] px-1.5 py-[3px] font-mono text-[0.5625rem] uppercase leading-none tracking-[0.16em] text-faint">
-              {badge}
-            </span>
-          </div>
-          <IconButton label="Close settings" onClick={close} className="h-7 w-7">
-            <X size={15} strokeWidth={2} />
-          </IconButton>
-        </header>
-
-        <div
-          role="tablist"
-          aria-label="Settings sections"
-          className="flex shrink-0 items-center gap-1 border-b border-line/60 px-3 pb-2"
-        >
-          {TABS.map((tab) => (
-            <button
-              key={tab.id}
-              ref={(node) => {
-                tabRefs.current[tab.id] = node;
-              }}
-              id={`settings-tab-${tab.id}`}
-              type="button"
-              role="tab"
-              aria-selected={activeTab === tab.id}
-              aria-controls="settings-panel"
-              tabIndex={activeTab === tab.id ? 0 : -1}
-              data-active={activeTab === tab.id ? "true" : "false"}
-              onClick={() => setActiveTab(tab.id)}
-              onKeyDown={handleTabKeyDown}
-              className="tab-pill flex-1"
-            >
-              <span className="inline-flex items-center justify-center gap-1.5">
-                {tab.label}
-                {tab.id === "updates" && updateAvailable ? (
-                  <span
-                    aria-hidden
-                    className="h-1.5 w-1.5 rounded-full bg-amber shadow-[0_0_0_2px_rgba(243,163,58,0.14)]"
-                  />
-                ) : null}
-              </span>
-            </button>
-          ))}
-        </div>
-
-        <div
-          id="settings-panel"
-          role="tabpanel"
-          aria-labelledby={`settings-tab-${activeTab}`}
-          tabIndex={0}
-          className="scroll-area min-h-0 flex-1 overflow-y-auto px-4 py-4 focus-visible:outline-offset-[-2px]"
-        >
-          {tabContent}
-        </div>
-
-        <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-line/60 px-3.5 py-2">
-          <span className="flex items-center gap-1.5 text-[0.625rem] text-faint">
-            <Check size={11} aria-hidden className="text-ok/80" />
-            Changes are saved automatically
-          </span>
-          <Button
-            variant="quiet"
-            onClick={handleReset}
-            title={
-              resetArmed
-                ? "Click again to reset every setting"
-                : "Restore keybinds, output and playback defaults"
-            }
-            className={cn(
-              "h-7 shrink-0 gap-1.5 px-2 text-[0.6875rem]",
-              resetArmed && "text-danger hover:text-danger",
-            )}
+        {TABS.map((tab) => (
+          <button
+            key={tab.id}
+            ref={(node) => {
+              tabRefs.current[tab.id] = node;
+            }}
+            id={`settings-tab-${tab.id}`}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === tab.id}
+            aria-controls="settings-panel"
+            tabIndex={activeTab === tab.id ? 0 : -1}
+            data-active={activeTab === tab.id ? "true" : "false"}
+            onClick={() => setActiveTab(tab.id)}
+            onKeyDown={handleTabKeyDown}
+            className="tab-pill flex-1"
           >
-            <RotateCcw size={11} />
-            {resetArmed ? "Confirm reset" : "Reset all"}
-          </Button>
-          <span aria-live="polite" className="sr-only">
-            {resetArmed ? "Press confirm reset again to reset every setting." : ""}
-          </span>
-        </footer>
-      </section>
-    </>
+            <span className="inline-flex items-center justify-center gap-1.5">
+              {tab.label}
+              {tab.id === "updates" && updateAvailable ? (
+                <span
+                  aria-hidden
+                  className="h-1.5 w-1.5 rounded-full bg-amber shadow-[0_0_0_2px_rgba(243,163,58,0.14)]"
+                />
+              ) : null}
+            </span>
+          </button>
+        ))}
+      </div>
+
+      <div
+        id="settings-panel"
+        role="tabpanel"
+        aria-labelledby={`settings-tab-${activeTab}`}
+        tabIndex={0}
+        className="scroll-area min-h-0 flex-1 overflow-y-auto px-4 py-4 focus-visible:outline-offset-[-2px]"
+      >
+        {tabContent}
+      </div>
+
+      <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-line/60 px-3.5 py-2">
+        <span className="flex items-center gap-1.5 text-[0.625rem] text-faint">
+          <Check size={11} aria-hidden className="text-ok/80" />
+          Changes are saved automatically
+        </span>
+        <Button
+          variant="quiet"
+          onClick={handleReset}
+          title={
+            resetArmed
+              ? "Click again to reset every setting"
+              : "Restore keybinds, output and playback defaults"
+          }
+          className={cn(
+            "h-7 shrink-0 gap-1.5 px-2 text-[0.6875rem]",
+            resetArmed && "text-danger hover:text-danger",
+          )}
+        >
+          <RotateCcw size={11} />
+          {resetArmed ? "Confirm reset" : "Reset all"}
+        </Button>
+        <span aria-live="polite" className="sr-only">
+          {resetArmed ? "Press confirm reset again to reset every setting." : ""}
+        </span>
+      </footer>
+    </section>
   );
 }

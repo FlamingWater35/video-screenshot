@@ -63,6 +63,16 @@ pub fn set_video_bounds(
 }
 
 #[tauri::command]
+pub fn set_video_visible(app: AppHandle, visible: bool) -> Result<(), AppError> {
+    crate::platform::set_visible(&app, visible)
+}
+
+#[tauri::command]
+pub fn set_video_cursor_hidden(app: AppHandle, hidden: bool) -> Result<(), AppError> {
+    crate::platform::set_cursor_hidden(&app, hidden)
+}
+
+#[tauri::command]
 pub fn player_set_channel(
     state: State<'_, AppState>,
     channel: Channel<PlayerEvent>,
@@ -72,7 +82,14 @@ pub fn player_set_channel(
 }
 
 #[tauri::command]
-pub fn player_open_file(state: State<'_, AppState>, path: String) -> Result<(), AppError> {
+pub fn player_open_file(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<(), AppError> {
+    // Hide the old frame before mpv starts loading the next file; the frontend
+    // shows the surface again when the new media reaches the ready state.
+    crate::platform::set_visible(&app, false)?;
     state.engine()?.load_file(&path)
 }
 

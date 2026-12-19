@@ -82,7 +82,7 @@
     width: 100vw;
     flex-direction: column;
     overflow: hidden;
-    background: transparent;
+    background: var(--color-void);
   }
 
   .panel-surface {

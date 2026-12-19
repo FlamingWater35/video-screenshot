@@ -19,4 +19,12 @@ pub fn set_bounds(
     Ok(())
 }
 
+pub fn set_visible(_app: &tauri::AppHandle, _visible: bool) -> Result<(), AppError> {
+    Ok(())
+}
+
+pub fn set_cursor_hidden(_app: &tauri::AppHandle, _hidden: bool) -> Result<(), AppError> {
+    Ok(())
+}
+
 pub fn teardown() {}

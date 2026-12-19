@@ -234,6 +234,23 @@ export async function setVideoBounds(
   await invoke("set_video_bounds", { x, y, width, height });
 }
 
+/**
+ * Shows or hides the native video surface. Loading and empty stages live in
+ * the webview, so the native child must not cover them.
+ */
+export async function setVideoVisible(visible: boolean): Promise<void> {
+  if (isDemo) return;
+  guardTauri();
+  await invoke("set_video_visible", { visible });
+}
+
+/** Hides the native video cursor after playback is idle. */
+export async function setVideoCursorHidden(hidden: boolean): Promise<void> {
+  if (isDemo) return;
+  guardTauri();
+  await invoke("set_video_cursor_hidden", { hidden });
+}
+
 export async function stepFrame(direction: 1 | -1): Promise<void> {
   if (isDemo) {
     demoEngine.step(direction);

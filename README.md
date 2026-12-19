@@ -69,10 +69,10 @@ second `ffmpeg -ss`.
 - **Codec breadth**: MKV, MP4, MOV, WebM, TS/M2TS, AVI and more, with H.264,
   HEVC, AV1, VP9 and ProRes handled by FFmpeg through libmpv. Hardware decoding
   follows `hwdec=auto-safe`.
-- **Chrome that stays out of the picture**: the top bar and transport dock are
-  separate rows around the video; on Windows the native video surface is a
-  borderless window pinned directly behind the transparent UI, so nothing
-  permanent covers the frame. Only the settings drawer may overlap it.
+- **Chrome that stays out of the picture**: the top bar, folder sidebar,
+  transport dock, docked settings column and toast strip are laid out around
+  the video; on Windows the native video surface is a child window above the
+  WebView, synced to the viewport, so nothing permanent covers the frame.
 - **Responsive, exact seeking**: dragging the rail coalesces target positions
   and keeps one exact seek in flight, the first move and discrete jumps start
   immediately, and releasing pre-empts an outdated preview seek. Backward frame

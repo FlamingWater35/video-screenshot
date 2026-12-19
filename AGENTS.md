@@ -36,10 +36,14 @@ so a whole directory can be browsed without leaving the player.
 6. **Settings are saved automatically.** No "Apply" buttons. Persist through
    `useSettingsPersistence` + `settings-storage.ts`; the store is the source of
    truth at runtime.
-7. **Chrome never covers the video.** The top bar and transport dock are
-   laid out in normal flow around `VideoSurfaceArea`; only the settings drawer
-   may overlap the video. The native video window tracks that element's
-   rectangle through the `set_video_bounds` command.
+7. **Nothing in the webview covers the native video.** The top bar, folder
+   sidebar, transport dock, docked settings drawer and toast strip are laid out
+   around `VideoSurfaceArea` in normal flow. On Windows the native video is a
+   child window above WebView2 and reports its rectangle through
+   `set_video_bounds`; `set_video_visible` hides it for loading/empty stages
+   and the platform forwards mouse gestures as `video-*` events (`listen` in
+   `VideoSurfaceArea`). Do not add HTML overlays that assume they can paint on
+   top of the video; capture feedback belongs on the chrome/toast strip.
 8. **The folder browser is part of the layout.** `FolderSidebar` sits in normal
    flow to the left of the video, not on top of it. Selecting a folder opens
    the first video by filename (A–Z) when at least one video exists; the chosen
@@ -107,7 +111,7 @@ src/                      React 19 + TypeScript frontend
 src-tauri/
   src/engine/             libmpv engine, event pump, capture pipeline
   src/folder.rs           Folder listing + cached headless thumbnail probes
-  src/platform/           Windows behind-window surface, Linux GTK overlay
+  src/platform/           Windows child surface above WebView2, Linux GTK overlay
   src/commands.rs         Tauri commands (names match bridge.ts)
   src/ipc.rs              Serde mirrors of types.ts
   crates/capture-naming/  Pure filename/timestamp rules + tests
@@ -255,8 +259,9 @@ npm run build:windows   # when touching packaging or native resources
 Manual smoke test for playback/capture changes:
 
 1. Open an MKV with ASS subtitles; confirm the video fills the area between
-   the top bar and the transport dock (no chrome on top of it), and that the
-   Settings drawer overlays without resizing the video surface.
+   the top bar and the transport dock, that clicking/double-clicking it
+   toggles playback/fullscreen, and that the docked Settings drawer and toast
+   strip shrink the video viewport instead of covering it.
 2. Drag the seek bar (exact frames, no GOP jumps), release, then step
    forward/backward across a GOP.
 3. Capture with `s` and `S`; verify the preview frame and the saved file match,
@@ -278,10 +283,18 @@ Manual smoke test for playback/capture changes:
 
 ## Platform notes
 
-- **Windows:** the libmpv surface is a borderless top-level window pinned
-  directly *behind* the transparent WebView2 app window, resized from Rust
-  window events. It must not be a child of the WebView2 window (DWM
-  blur-behind drops child content) and must not be positioned by JS polling.
+- **Windows:** the libmpv surface is a `WS_CHILD` native video child of the
+  Tauri window placed above WebView2 and clipped to the video viewport. Do not
+  move it below the WebView: DWM blur-behind drops child content placed under
+  a transparent WebView2. The viewport is stored as physical margins from the
+  client edges and re-synced synchronously on `Resized` / `ScaleFactorChanged`;
+  layout changes still arrive through `set_video_bounds`, and
+  `set_video_visible` hides the surface while an HTML loading/empty stage
+  owns the viewport; `player_open_file` also hides it before starting a new
+  load. D3D11 mpv creates its own child output window, so
+  `platform/windows.rs` subclasses it to receive clicks/double-clicks/pointer
+  moves and forward them as Tauri `video-*` events; the cursor idle state uses
+  `set_video_cursor_hidden`. Never position it by JS polling.
   **Auto prefers D3D11:** a `vo=gpu` + `wid` STATIC-window path
   (`gpu-api=d3d11`, `screenshot-sw=yes`); if the surface handle cannot be
   attached it falls back to a WGL render context
