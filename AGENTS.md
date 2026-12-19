@@ -144,6 +144,12 @@ docs/screenshots/         README screenshots
   pre-empts an already-started preview seek, and stale completions are ignored
   until the new `MPV_EVENT_SEEK` start is observed. A pointer-down without
   movement must not send a scrub seek.
+- Transport chrome must stay inside the transport dock: `Menu` measures its
+  trigger against the nearest `.panel-surface` and positions its fixed panel
+  within that boundary (scrolling when the dock is short), and the timeline
+  hover label sits below the rail. Never anchor a popover or tooltip above the
+  rail: on Windows the native video child covers anything that crosses into
+  the video rectangle.
 - Opening or switching a video sets `status: "loading"` with `loadingPath`;
   `VideoSurfaceArea` shows `LoadingStage` (never `EmptyStage`), and the top
   bar, transport dock and its controls render skeleton/busy states. Give any

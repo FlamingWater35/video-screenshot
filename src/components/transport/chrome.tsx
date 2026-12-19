@@ -7,8 +7,8 @@
  * primitives in `components/ui`.
  */
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { Check, ChevronDown } from "lucide-react";
 
 import { cn } from "@/components/ui/primitives";
@@ -33,7 +33,7 @@ export function Tip({ label, hint, children, className }: TipProps) {
       {children}
       <span
         role="tooltip"
-        className="pointer-events-none absolute bottom-[calc(100%_+_9px)] left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-md border border-line/80 bg-[#0b0e12]/95 px-2 py-1 text-[0.625rem] leading-none text-muted opacity-0 shadow-[0_14px_32px_-16px_rgba(0,0,0,0.95)] transition-opacity duration-150 group-hover/tip:opacity-100 group-focus-within/tip:opacity-100"
+        className="pointer-events-none absolute bottom-[calc(100%_+_9px)] left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-md border border-line/80 bg-[#0b0e12] px-2 py-1 text-[0.625rem] leading-none text-muted opacity-0 shadow-[0_14px_32px_-16px_rgba(0,0,0,0.95)] transition-opacity duration-150 group-hover/tip:opacity-100 group-focus-within/tip:opacity-100"
       >
         <span>{label}</span>
         {hint ? (
@@ -93,6 +93,11 @@ export function Menu({
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const panelId = useId();
+  const [placement, setPlacement] = useState<{
+    top: number;
+    left: number;
+    maxHeight: number;
+  } | null>(null);
 
   const close = useCallback(() => {
     setOpen(false);
@@ -136,6 +141,49 @@ export function Menu({
     });
     return () => window.cancelAnimationFrame(frame);
   }, [open]);
+
+  // The native video window sits above the webview, so a transport menu
+  // opened upward would be covered once it crosses the dock's top edge.
+  // Keep the panel inside the dock instead of anchoring it to the trigger.
+  useLayoutEffect(() => {
+    if (!open) {
+      setPlacement(null);
+      return;
+    }
+    const update = (): void => {
+      const trigger = triggerRef.current;
+      const panel = panelRef.current;
+      if (!trigger || !panel) return;
+      const triggerRect = trigger.getBoundingClientRect();
+      const boundary = trigger.closest(".panel-surface")?.getBoundingClientRect();
+      const minTop = Math.max(8, (boundary?.top ?? 0) + 8);
+      const maxBottom = (boundary?.bottom ?? window.innerHeight) - 8;
+      const maxHeight = Math.max(64, maxBottom - minTop);
+      const naturalHeight = Math.min(panel.scrollHeight, maxHeight, 340);
+      const rawLeft = align === "end" ? triggerRect.right - width : triggerRect.left;
+      const left = Math.min(Math.max(8, rawLeft), Math.max(8, window.innerWidth - width - 8));
+      const top = Math.max(minTop, triggerRect.top - 8 - naturalHeight);
+      setPlacement((previous) =>
+        previous &&
+        previous.top === top &&
+        previous.left === left &&
+        previous.maxHeight === maxHeight
+          ? previous
+          : { top, left, maxHeight },
+      );
+    };
+    update();
+    const frame = window.requestAnimationFrame(update);
+    window.addEventListener("resize", update);
+    const observer =
+      panelRef.current && typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    if (observer && panelRef.current) observer.observe(panelRef.current);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("resize", update);
+      observer?.disconnect();
+    };
+  }, [open, align, width]);
 
   const onPanelKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (panelRole !== "menu") {
@@ -241,11 +289,16 @@ export function Menu({
           aria-label={label}
           tabIndex={-1}
           onKeyDown={onPanelKeyDown}
-          style={{ width }}
-          className={cn(
-            "panel-surface scroll-area absolute bottom-[calc(100%_+_8px)] z-50 max-h-[340px] overflow-y-auto rounded-xl p-1",
-            align === "end" ? "right-0" : "left-0",
-          )}
+          style={
+            {
+              width,
+              top: placement?.top ?? 0,
+              left: placement?.left ?? 0,
+              maxHeight: Math.min(placement?.maxHeight ?? 340, 340),
+              visibility: placement ? "visible" : "hidden",
+            } satisfies CSSProperties
+          }
+          className="panel-surface scroll-area fixed z-50 overflow-y-auto rounded-xl p-1"
         >
           {children(close)}
         </div>
