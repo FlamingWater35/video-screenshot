@@ -2,13 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import {
   CACHE_BUDGETS,
+  SEEK_LONG_SECONDS,
+  SEEK_SHORT_SECONDS,
   cacheBudgetFor,
   debounceDelayMs,
   effectiveCacheProfile,
   frameStepDeltaSeconds,
   normalizeCacheProfile,
-  normalizeDebounceMode,
-  normalizeFrameStepMode,
   normalizeRenderPath,
 } from "./performance";
 
@@ -19,11 +19,6 @@ describe("performance preferences", () => {
     expect(normalizeRenderPath("metal")).toBe("auto");
     expect(normalizeCacheProfile("minimal")).toBe("minimal");
     expect(normalizeCacheProfile("giant")).toBe("auto");
-    expect(normalizeDebounceMode("smooth")).toBe("smooth");
-    expect(normalizeDebounceMode("turbo")).toBe("auto");
-    expect(normalizeFrameStepMode("accurate")).toBe("accurate");
-    expect(normalizeFrameStepMode("fast")).toBe("fast");
-    expect(normalizeFrameStepMode("frame-by-frame")).toBe("auto");
   });
 
   it("picks a cache profile from installed memory", () => {
@@ -40,24 +35,24 @@ describe("performance preferences", () => {
     expect(cacheBudgetFor("auto", null)).toEqual(CACHE_BUDGETS.balanced);
   });
 
-  it("adapts auto debounce to measured seek latency", () => {
-    expect(debounceDelayMs("instant", 500)).toBe(0);
-    expect(debounceDelayMs("balanced", 20)).toBe(40);
-    expect(debounceDelayMs("smooth", 20)).toBe(80);
-    expect(debounceDelayMs("auto", null)).toBe(24);
-    expect(debounceDelayMs("auto", 45)).toBe(12);
-    expect(debounceDelayMs("auto", 120)).toBe(32);
-    expect(debounceDelayMs("auto", 400)).toBe(64);
+  it("adapts preview debounce to measured seek latency", () => {
+    expect(debounceDelayMs(null)).toBe(24);
+    expect(debounceDelayMs(45)).toBe(12);
+    expect(debounceDelayMs(120)).toBe(32);
+    expect(debounceDelayMs(400)).toBe(64);
+  });
+
+  it("uses the fixed short and long seek intervals", () => {
+    expect(SEEK_SHORT_SECONDS).toBe(5);
+    expect(SEEK_LONG_SECONDS).toBe(30);
   });
 
   it("uses a relative backward seek only where the frame duration is reliable", () => {
     const cfr = { fps: 25, isVfr: false };
     const vfr = { fps: 25, isVfr: true };
-    expect(frameStepDeltaSeconds("auto", 1, cfr)).toBeNull();
-    expect(frameStepDeltaSeconds("auto", -1, cfr)).toBeCloseTo(-0.04);
-    expect(frameStepDeltaSeconds("auto", -1, vfr)).toBeNull();
-    expect(frameStepDeltaSeconds("fast", -1, vfr)).toBeCloseTo(-0.04);
-    expect(frameStepDeltaSeconds("accurate", -1, cfr)).toBeNull();
-    expect(frameStepDeltaSeconds("fast", -1, { fps: null, isVfr: false })).toBeNull();
+    expect(frameStepDeltaSeconds(1, cfr)).toBeNull();
+    expect(frameStepDeltaSeconds(-1, cfr)).toBeCloseTo(-0.04);
+    expect(frameStepDeltaSeconds(-1, vfr)).toBeNull();
+    expect(frameStepDeltaSeconds(-1, { fps: null, isVfr: false })).toBeNull();
   });
 });

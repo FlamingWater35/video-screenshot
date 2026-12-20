@@ -9,7 +9,7 @@ import {
   resetSeekScheduler,
 } from "@/lib/playerController";
 import type { PlayerEvent } from "@/lib/types";
-import { playerActions } from "@/stores/playerStore";
+import { playerActions, usePlayerStore } from "@/stores/playerStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useUiStore } from "@/stores/uiStore";
 
@@ -33,6 +33,10 @@ export function usePlayerBridge(): void {
           playerActions.setDuration(event.data);
           break;
         case "paused":
+          // mpv's frame-step briefly unpauses and re-pauses. While a step
+          // gesture is active, ignore that transient "playing" report so the
+          // play/pause control does not flicker on every held frame step.
+          if (!event.data && usePlayerStore.getState().stepDirection !== null) break;
           playerActions.setPaused(event.data);
           break;
         case "speed":

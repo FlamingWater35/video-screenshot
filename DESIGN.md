@@ -194,38 +194,40 @@ React (Zustand) ⇄ invoke() ⇄ Tauri commands ⇄ Arc<MpvEngine> ⇄ libmpv
   a keyframe preview can sit seconds away from its requested time. Preview
   seeks may overlap a slower previous preview instead of making a newer target
   wait behind it. A pointer-down without movement sends no scrub seek at all.
-- **Debounce and asynchronous settlements:** `DebounceMode` is `instant`
-  (0 ms), `balanced` (40 ms), `smooth` (80 ms) or `auto`. Auto starts at
-  24 ms and uses the last measured seek latency (`seekSettled` command reply
-  plus `MPV_EVENT_PLAYBACK_RESTART`): below 90 ms → 12 ms, below 200 ms → 32 ms,
-  otherwise 64 ms. Discrete navigation and the first real drag move dispatch
-  immediately; later preview targets are coalesced. Each seek is sent with
-  `mpv_command_async` and carries an id; `seekSettled(id)` reports the settled
-  seek, and `seeking: false` alone is not a completion signal. The frontend
-  tracks outstanding ids and `settleExactSeek()` awaits the deferred exact
-  landing before capture, stepping, playback or other position-dependent work.
-  While a preview burst is pending the timeline stays on the requested target
-  instead of jumping to a keyframe preview's position.
-- **Frame step queue and Auto mode:** `frame-step` / `frame-back-step`
-  commands return quickly and coalesce if issued back-to-back, so the frontend
-  serializes them and waits for the observed `timePos` change (or seek cycle)
-  before issuing the next one. Consecutive backward taps on CFR Auto/Fast are
-  merged into one exact relative seek by `count / fps`: five queued backward
-  steps become one decoder pass, while forward steps and VFR/Accurate backward
-  steps stay one at a time. The transport shows the pending count, OS
-  key-repeat is ignored while a step is in flight, and any seek/jump/capture
-  cancels queued steps. Forward steps always use mpv `frame-step`. Backward
-  stepping across a long GOP is slow because mpv decodes from the previous
-  keyframe; Auto therefore uses an exact relative seek by `1/fps` on CFR video
-  and keeps exact `frame-back-step` on VFR. Local 4K HEVC measurements: five
-  backward `frame-back-step` calls took ~370–530 ms each; direct exact
-  relative seeks by one frame duration took ~60–160 ms and landed on 99.96,
-  99.92 and 99.88 at 25 fps. A coalesced five-frame backward burst measured
-  ~205–437 ms end to end and landed on the same frame (2,496 at 25 fps) as
-  five separate steps, which took ~1.2 s in the harness. Fast applies the
-  relative seek on VFR too (nearest frame); Accurate always uses mpv's step
-  commands. The back-buffer is sized by the cache profile (64/128/256 MiB
-  depending on RAM and settings) rather than a fixed 256 MiB.
+- **Debounce and asynchronous settlements:** there is no debounce setting;
+  the preview burst delay starts at 24 ms and follows the last measured seek
+  latency (`seekSettled` command reply plus `MPV_EVENT_PLAYBACK_RESTART`):
+  below 90 ms → 12 ms, below 200 ms → 32 ms, otherwise 64 ms. Discrete
+  navigation and the first real drag move dispatch immediately; later preview
+  targets are coalesced. Each seek is sent with `mpv_command_async` and carries
+  an id; `seekSettled(id)` reports the settled seek, and `seeking: false` alone
+  is not a completion signal. The frontend tracks outstanding ids and
+  `settleExactSeek()` awaits the deferred exact landing before capture,
+  stepping, playback or other position-dependent work. While a preview burst
+  is pending the timeline stays on the requested target instead of jumping to
+  a keyframe preview's position.
+- **Frame step queue:** `frame-step` / `frame-back-step` commands return
+  quickly and coalesce if issued back-to-back, so the frontend serializes them
+  and waits for the observed `timePos` change (or seek cycle) before issuing the
+  next one. Consecutive backward taps on CFR video are merged into one exact
+  relative seek by `count / fps`: five queued backward steps become one decoder
+  pass, while forward and VFR steps stay one at a time. Forward steps always
+  use mpv `frame-step`; backward steps on CFR use an exact relative seek by
+  `1/fps`, and VFR keeps exact `frame-back-step`. OS key-repeat is ignored
+  while a step is in flight, and any seek/jump/capture cancels queued steps.
+  The active direction button stays highlighted (`stepDirection`, with a short
+  linger after the last step) instead of displaying a flashing pending-count
+  badge. While a step gesture is active the bridge ignores mpv's transient
+  `paused: false` report, because `frame-step` briefly unpauses and re-pauses;
+  this keeps the play/pause control stable. Backward stepping across a long
+  GOP is slow because mpv decodes from the previous keyframe, hence the
+  relative seek. Local 4K HEVC measurements: five backward `frame-back-step`
+  calls took ~370–530 ms each; direct exact relative seeks by one frame
+  duration took ~60–160 ms and landed on 99.96, 99.92 and 99.88 at 25 fps. A
+  coalesced five-frame backward burst measured ~205–437 ms end to end and
+  landed on the same frame (2,496 at 25 fps) as five separate steps, which took
+  ~1.2 s in the harness. The back-buffer is sized by the cache profile
+  (64/128/256 MiB depending on RAM and settings) rather than a fixed 256 MiB.
 - **Speed**: the dock's speed popover (placed at the right end of the left
   cluster, directly left of the transport controls) is a snap-point slider
   spanning 0.25×–8× (validated to 0.1–8 in Rust). Its 20 detents are 0.25, 0.5,
@@ -279,7 +281,8 @@ explain it and Rust can apply it before the surface exists:
   `thumbnail_concurrency`.
 - `src/lib/performance.ts`: matching option lists, normalizers,
   `CACHE_BUDGETS`, `effectiveCacheProfile`, `cacheBudgetFor`,
-  `thumbnailConcurrencyFor` and `debounceDelayMs`.
+  `thumbnailConcurrencyFor`, `debounceDelayMs`, `frameStepDeltaSeconds` and the
+  fixed `SEEK_SHORT_SECONDS` / `SEEK_LONG_SECONDS` intervals.
 
 Cache profiles: **Low** = 64 MiB forward/back cache, 5 s readahead, 10 s cache;
 **Balanced** = 128 MiB, 10 s, 20 s; **Generous** = 256 MiB, 20 s, 30 s. Auto
@@ -411,7 +414,9 @@ admin dashboard.
   transport dock with a custom scrubber, frame-accurate release, hover
   timestamp, and keyboard hints rendered as keycaps. The timeline hover label
   floats above the rail and transport menus open above their triggers, using
-  registered overlay cut-outs when they extend over the video area.
+  registered overlay cut-outs when they extend over the video area. Transport
+  tooltips are hover-only: pointer enter shows them, pointer leave hides them,
+  and keyboard focus alone never pins a tooltip over the timeline.
 
 The app icon (generated by `scripts/generate-icons.py`) is the same language:
 dark tile, amber viewfinder corners around a frame with a lens.
@@ -425,11 +430,11 @@ dark tile, amber viewfinder corners around a frame with a lens.
   token chips and live preview, high-bit-depth and colorspace tagging.
 - Performance: Windows render path (Auto / Direct3D 11 / OpenGL), hardware
   decoding, cache profile (Auto / Low / Balanced / Generous) with the resolved
-  profile, RAM and budget shown, seek debounce (Auto / Instant / Balanced /
-  Smooth) with the current delay, frame stepping (Auto / Fast / Accurate),
-  short/long seek intervals, Linux-only safe graphics note, and runtime info
+  profile, RAM and budget shown, Linux-only safe graphics note, and runtime info
   (mpv version, video output, RAM, CPU threads, thumbnail concurrency). Render
   path changes apply at next launch; the other engine settings apply live.
+  Seek debounce, frame stepping and the 5 s / 30 s seek intervals are fixed
+  automatic policies, not settings; the Input &amp; seeking section was removed.
 - Folder browser: the sidebar's sort key (name, modified, size, duration and
   direction) and layout (single column / two columns) persist in the same
   settings key under `folder`, normalized on load and restored to defaults by
@@ -464,7 +469,7 @@ and `test_video.mkv` (HEVC/ASS), the D3D11 Auto path (`vo=gpu`, zero-copy
 `apply_engine_config`, and raw/subtitle captures at 3840×1640 were verified
 live. Live seek measurements on this machine were several hundred ms per
 exact 4K HEVC seek (release D3D11 median ~280 ms across target jumps), so
-Auto picks the short debounce; cache profiles are bounds, not a guarantee
+the automatic debounce picks a short delay; cache profiles are bounds, not a guarantee
 that a long-GOP seek decodes instantly. An earlier coalescing probe showed
    `seeking:false` can arrive before the refreshed frame position (about 2–6 ms
    versus ~55 ms for the painted frame); the async seek id plus
@@ -532,6 +537,18 @@ cut out. A native click through the speed menu's Reset button changed speed from
 2× to 1×. The speed Reset button and 1× disabled state were verified in the
 live UI. Unit tests, typecheck, production build, Prettier and Rust checks all
 pass.
+
+The settings-cleanup and frame-step display pass was checked live as well:
+the Performance tab contains only Rendering, Decoding, Memory & cache,
+Compatibility and Runtime (no Input & seeking controls); hydration ignores
+removed fields from older settings files. A focused Play button shows no
+tooltip until hovered, and the tooltip hides again when the pointer leaves even
+though focus stays on the button. Holding `ArrowRight` across a frame-step
+burst keeps the play/pause icon stable, highlights the forward step button
+without a pending-number badge, and clears the highlight shortly after the
+burst ends; the bridge filters mpv's transient `paused:false` reports while
+`stepDirection` is set. Typecheck, 48 Vitest tests, production build, Prettier,
+cargo check/clippy/rustfmt and Rust tests pass.
 
 Not verifiable in this environment, tracked explicitly:
 

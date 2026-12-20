@@ -7,12 +7,7 @@ import {
   normalizeFolderSort,
 } from "@/lib/folder-browser";
 import { normalizeCombo } from "@/lib/keycombo";
-import {
-  normalizeCacheProfile,
-  normalizeDebounceMode,
-  normalizeFrameStepMode,
-  normalizeRenderPath,
-} from "@/lib/performance";
+import { normalizeCacheProfile, normalizeRenderPath } from "@/lib/performance";
 import type {
   ActionId,
   AppPlatform,
@@ -84,10 +79,6 @@ const defaultPlayback: PlaybackSettings = {
   hwdec: true,
   renderPath: "auto",
   cacheProfile: "auto",
-  debounceMode: "auto",
-  frameStepMode: "auto",
-  seekShort: 5,
-  seekLong: 30,
   safeGraphics: false,
 };
 
@@ -127,10 +118,6 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
         hwdec: persistedPlayback?.hwdec ?? defaultPlayback.hwdec,
         renderPath: normalizeRenderPath(persistedPlayback?.renderPath),
         cacheProfile: normalizeCacheProfile(persistedPlayback?.cacheProfile),
-        debounceMode: normalizeDebounceMode(persistedPlayback?.debounceMode),
-        frameStepMode: normalizeFrameStepMode(persistedPlayback?.frameStepMode),
-        seekShort: persistedPlayback?.seekShort ?? defaultPlayback.seekShort,
-        seekLong: persistedPlayback?.seekLong ?? defaultPlayback.seekLong,
         safeGraphics: persistedPlayback?.safeGraphics ?? defaultPlayback.safeGraphics,
       },
       keybinds: mergeKeybinds(persisted?.keybinds),

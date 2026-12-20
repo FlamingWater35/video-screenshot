@@ -120,10 +120,6 @@ export type OutputFormat = "png" | "jpg";
 export type RenderPath = "auto" | "d3d11" | "opengl";
 /** Demuxer cache size; Auto scales with installed memory. */
 export type CacheProfile = "auto" | "minimal" | "balanced" | "generous";
-/** How quickly rapid seeks are coalesced before each exact decode; Auto uses measured latency. */
-export type DebounceMode = "auto" | "instant" | "balanced" | "smooth";
-/** Backward frame stepping strategy: Auto is fast on CFR, exact frame-back-step on VFR. */
-export type FrameStepMode = "auto" | "fast" | "accurate";
 
 export interface OutputSettings {
   directory: string;
@@ -142,10 +138,6 @@ export interface PlaybackSettings {
   hwdec: boolean;
   renderPath: RenderPath;
   cacheProfile: CacheProfile;
-  debounceMode: DebounceMode;
-  frameStepMode: FrameStepMode;
-  seekShort: number;
-  seekLong: number;
   safeGraphics: boolean;
 }
 

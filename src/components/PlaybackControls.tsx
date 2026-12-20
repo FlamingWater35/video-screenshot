@@ -19,6 +19,7 @@ import {
 import { Tip } from "@/components/transport/chrome";
 import { IconButton, cn } from "@/components/ui/primitives";
 import { displayCombo } from "@/lib/keycombo";
+import { SEEK_SHORT_SECONDS } from "@/lib/performance";
 import { nudge, stepFrame, togglePlayback } from "@/lib/playerController";
 import { usePlayerStore } from "@/stores/playerStore";
 import { useSettingsStore } from "@/stores/settingsStore";
@@ -30,11 +31,11 @@ export default function PlaybackControls() {
   const status = usePlayerStore((state) => state.status);
   const paused = usePlayerStore((state) => state.paused);
   const hasMedia = usePlayerStore((state) => state.status === "ready" && state.media !== null);
-  const stepPending = usePlayerStore((state) => state.stepPending);
+  const stepDirection = usePlayerStore((state) => state.stepDirection);
   const keybinds = useSettingsStore((state) => state.keybinds);
-  const seekShort = useSettingsStore((state) => state.playback.seekShort);
 
   const loading = status === "loading";
+  const stepping = stepDirection !== null;
   const hint = (action: keyof typeof keybinds): string | undefined => {
     const combo = keybinds[action][0];
     return combo ? displayCombo(combo) : undefined;
@@ -44,21 +45,13 @@ export default function PlaybackControls() {
     "disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent";
 
   return (
-    <div aria-busy={loading || stepPending > 0} className="relative flex items-center gap-0.5">
-      {stepPending > 0 ? (
-        <span
-          role="status"
-          aria-label={`Stepping frames, ${stepPending} pending`}
-          className="pointer-events-none absolute left-1/2 top-0 flex -translate-x-1/2 -translate-y-[70%] items-center gap-1 rounded-full border border-amber/30 bg-void px-1.5 py-0.5 font-mono text-[0.5625rem] leading-none text-amber"
-        >
-          <LoaderCircle size={9} className="animate-spin" aria-hidden />
-          {stepPending}
-        </span>
-      ) : null}
+    <div aria-busy={loading || stepping} className="flex items-center gap-0.5">
       <Tip label="Back one frame" hint={hint("stepBack")}>
         <IconButton
           label="Step back one frame"
           title=""
+          active={stepDirection === -1}
+          aria-busy={stepDirection === -1 || undefined}
           disabled={!hasMedia}
           onClick={() => void stepFrame(-1)}
           className={disabledClass}
@@ -67,9 +60,9 @@ export default function PlaybackControls() {
         </IconButton>
       </Tip>
 
-      <Tip label={`Back ${seekShort}s`} hint={hint("seekShortBack")}>
+      <Tip label={`Back ${SEEK_SHORT_SECONDS}s`} hint={hint("seekShortBack")}>
         <IconButton
-          label={`Seek back ${seekShort} seconds`}
+          label={`Seek back ${SEEK_SHORT_SECONDS} seconds`}
           title=""
           disabled={!hasMedia}
           onClick={() => void nudge("back", "short")}
@@ -114,9 +107,9 @@ export default function PlaybackControls() {
 
       <span aria-hidden className="mx-1 h-6 w-px bg-line/70" />
 
-      <Tip label={`Forward ${seekShort}s`} hint={hint("seekShortForward")}>
+      <Tip label={`Forward ${SEEK_SHORT_SECONDS}s`} hint={hint("seekShortForward")}>
         <IconButton
-          label={`Seek forward ${seekShort} seconds`}
+          label={`Seek forward ${SEEK_SHORT_SECONDS} seconds`}
           title=""
           disabled={!hasMedia}
           onClick={() => void nudge("forward", "short")}
@@ -130,6 +123,8 @@ export default function PlaybackControls() {
         <IconButton
           label="Step forward one frame"
           title=""
+          active={stepDirection === 1}
+          aria-busy={stepDirection === 1 || undefined}
           disabled={!hasMedia}
           onClick={() => void stepFrame(1)}
           className={disabledClass}

@@ -1,4 +1,4 @@
-import type { CacheProfile, DebounceMode, FrameStepMode, RenderPath, VideoParams } from "./types";
+import type { CacheProfile, RenderPath, VideoParams } from "./types";
 
 export interface PerformanceOption<T extends string> {
   value: T;
@@ -18,20 +18,11 @@ export const CACHE_PROFILE_OPTIONS: readonly PerformanceOption<CacheProfile>[] =
   { value: "generous", label: "Generous" },
 ];
 
-export const DEBOUNCE_MODE_OPTIONS: readonly PerformanceOption<DebounceMode>[] = [
-  { value: "auto", label: "Auto" },
-  { value: "instant", label: "Instant" },
-  { value: "balanced", label: "Balanced" },
-  { value: "smooth", label: "Smooth" },
-];
-
-export const FRAME_STEP_MODE_OPTIONS: readonly PerformanceOption<FrameStepMode>[] = [
-  { value: "auto", label: "Auto" },
-  { value: "fast", label: "Fast" },
-  { value: "accurate", label: "Accurate" },
-];
-
 export type ExplicitCacheProfile = Exclude<CacheProfile, "auto">;
+
+/** Fixed jump sizes for the short and long seek shortcuts. */
+export const SEEK_SHORT_SECONDS = 5;
+export const SEEK_LONG_SECONDS = 30;
 
 export interface CacheBudget {
   maxBytes: number;
@@ -74,14 +65,6 @@ export function normalizeCacheProfile(value: unknown): CacheProfile {
   return value === "minimal" || value === "balanced" || value === "generous" ? value : "auto";
 }
 
-export function normalizeDebounceMode(value: unknown): DebounceMode {
-  return value === "instant" || value === "balanced" || value === "smooth" ? value : "auto";
-}
-
-export function normalizeFrameStepMode(value: unknown): FrameStepMode {
-  return value === "fast" || value === "accurate" ? value : "auto";
-}
-
 /** Resolves an Auto cache profile from installed memory; mirrors the Rust policy. */
 export function effectiveCacheProfile(
   profile: CacheProfile,
@@ -104,27 +87,18 @@ export function thumbnailConcurrencyFor(logicalCpus: number, totalMemoryMb: numb
 }
 
 /**
- * Delay before a burst of seek commands is sent to libmpv.
+ * Delay before a burst of preview seek commands is sent to libmpv.
  *
- * Auto follows the last measured seek latency: fast machines (zero-copy D3D11)
- * start seeks almost immediately, while slower machines wait longer so the
+ * Follows the last measured seek latency: fast machines (zero-copy D3D11)
+ * start previews almost immediately, while slower machines wait longer so the
  * decoder is not flooded with targets it cannot finish. The delay never
- * changes which frame is landed on; every seek stays exact.
+ * changes the resting frame; release and all non-drag seeks stay exact.
  */
-export function debounceDelayMs(mode: DebounceMode, lastLatencyMs: number | null): number {
-  switch (mode) {
-    case "instant":
-      return 0;
-    case "balanced":
-      return 40;
-    case "smooth":
-      return 80;
-    case "auto":
-      if (lastLatencyMs === null) return 24;
-      if (lastLatencyMs < 90) return 12;
-      if (lastLatencyMs < 200) return 32;
-      return 64;
-  }
+export function debounceDelayMs(lastLatencyMs: number | null): number {
+  if (lastLatencyMs === null) return 24;
+  if (lastLatencyMs < 90) return 12;
+  if (lastLatencyMs < 200) return 32;
+  return 64;
 }
 
 /**
@@ -135,18 +109,16 @@ export function debounceDelayMs(mode: DebounceMode, lastLatencyMs: number | null
  * For backward steps on long-GOP video, an exact relative seek by one frame
  * duration is much faster than `frame-back-step` (which re-decodes from the
  * keyframe through mpv's backward path). On CFR media it lands on the same
- * frame; on VFR media the frame duration is only an estimate, so Auto keeps
- * the exact `frame-back-step` there while Fast accepts the approximation.
+ * frame; on VFR media the frame duration is only an estimate, so keep the
+ * exact `frame-back-step` there.
  */
 export function frameStepDeltaSeconds(
-  mode: FrameStepMode,
   direction: 1 | -1,
   video: Pick<VideoParams, "fps" | "isVfr"> | null,
 ): number | null {
   if (direction > 0) return null;
   const fps = video?.fps ?? 0;
   if (!(fps > 0)) return null;
-  if (mode === "accurate") return null;
-  if (mode === "auto" && video?.isVfr) return null;
+  if (video?.isVfr) return null;
   return -1 / fps;
 }

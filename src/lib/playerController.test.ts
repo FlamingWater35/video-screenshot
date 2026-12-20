@@ -24,7 +24,6 @@ import {
   stepFrame,
 } from "./playerController";
 import { playerActions, usePlayerStore } from "@/stores/playerStore";
-import { useSettingsStore } from "@/stores/settingsStore";
 
 async function flushMicrotasks(): Promise<void> {
   for (let index = 0; index < 8; index += 1) await Promise.resolve();
@@ -49,12 +48,6 @@ beforeEach(() => {
   stubBridge();
   resetSeekScheduler();
   resetFrameSteps();
-  useSettingsStore.getState().updatePlayback({
-    debounceMode: "smooth",
-    frameStepMode: "auto",
-    seekShort: 5,
-    seekLong: 30,
-  });
   usePlayerStore.setState({
     status: "ready",
     media: {
@@ -73,6 +66,7 @@ beforeEach(() => {
     paused: true,
     seeking: false,
     stepPending: 0,
+    stepDirection: null,
     error: null,
     loadingPath: null,
     seekLatencyMs: null,
@@ -291,6 +285,23 @@ describe("frame stepping", () => {
     await Promise.all(steps);
   });
 
+  it("keeps the stepping highlight stable through a step, then fades it out", async () => {
+    const step = stepFrame(1);
+    await flushMicrotasks();
+    expect(usePlayerStore.getState().stepDirection).toBe(1);
+    expect(bridge.stepFrame).toHaveBeenCalledWith(1);
+
+    playerActions.setTimePos(50.04);
+    await flushMicrotasks();
+    await step;
+
+    expect(usePlayerStore.getState().stepPending).toBe(0);
+    expect(usePlayerStore.getState().stepDirection).toBe(1);
+
+    vi.advanceTimersByTime(300);
+    expect(usePlayerStore.getState().stepDirection).toBeNull();
+  });
+
   it("cancels queued steps when a seek supersedes them", async () => {
     const first = stepFrame(-1);
     const second = stepFrame(-1);
@@ -302,5 +313,6 @@ describe("frame stepping", () => {
 
     expect(bridge.seekExact).toHaveBeenCalledWith(10);
     expect(usePlayerStore.getState().stepPending).toBe(0);
+    expect(usePlayerStore.getState().stepDirection).toBeNull();
   });
 });

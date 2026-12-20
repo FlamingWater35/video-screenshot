@@ -1,6 +1,11 @@
 import * as bridge from "./bridge";
 import { firstVideoByName } from "./folder-browser";
-import { debounceDelayMs, frameStepDeltaSeconds } from "./performance";
+import {
+  SEEK_LONG_SECONDS,
+  SEEK_SHORT_SECONDS,
+  debounceDelayMs,
+  frameStepDeltaSeconds,
+} from "./performance";
 import type { PlayerError } from "./types";
 import { folderActions, useFolderStore } from "@/stores/folderStore";
 import { playerActions, usePlayerStore } from "@/stores/playerStore";
@@ -42,6 +47,8 @@ let stepQueue: StepTask[] = [];
 let stepRunning = false;
 let stepEpoch = 0;
 let activeStepWait: StepWait | null = null;
+let stepUiTimer: ReturnType<typeof setTimeout> | null = null;
+const STEP_UI_LINGER_MS = 280;
 const thumbnailQueue: string[] = [];
 const thumbnailQueued = new Set<string>();
 const thumbnailInFlight = new Set<string>();
@@ -138,8 +145,7 @@ function requestPreview(target: number, leading: boolean): void {
   armPreviewIdleTimer();
   if (previewTimer !== null) return;
 
-  const { playback } = useSettingsStore.getState();
-  const delay = debounceDelayMs(playback.debounceMode, usePlayerStore.getState().seekLatencyMs);
+  const delay = debounceDelayMs(usePlayerStore.getState().seekLatencyMs);
   const elapsed = performance.now() - lastPreviewDispatchAt;
   if (leading && elapsed >= delay) {
     const queued = previewQueued;
@@ -281,12 +287,43 @@ export function resetFrameSteps(): void {
   stepEpoch += 1;
   activeStepWait?.cancel();
   activeStepWait = null;
+  clearStepDirection();
   const tasks = stepQueue.splice(0);
   for (const task of tasks) task.resolve();
   playerActions.setStepPending(0);
 }
 
 const resetStepQueue = resetFrameSteps;
+
+function clearStepUiTimer(): void {
+  if (stepUiTimer !== null) {
+    clearTimeout(stepUiTimer);
+    stepUiTimer = null;
+  }
+}
+
+/** Clears the stable stepping highlight and timer. */
+function clearStepDirection(): void {
+  clearStepUiTimer();
+  playerActions.setStepDirection(null);
+}
+
+function scheduleStepUiClear(delay = STEP_UI_LINGER_MS): void {
+  clearStepUiTimer();
+  stepUiTimer = setTimeout(() => {
+    stepUiTimer = null;
+    if (stepRunning || stepQueue.length > 0) {
+      scheduleStepUiClear(120);
+      return;
+    }
+    playerActions.setStepDirection(null);
+  }, delay);
+}
+
+function markStepActivity(direction: 1 | -1): void {
+  playerActions.setStepDirection(direction);
+  scheduleStepUiClear();
+}
 
 export function describeError(error: unknown): PlayerError {
   if (typeof error === "string") return { code: "engine", message: error };
@@ -436,6 +473,8 @@ export async function loadExternalSubtitle(): Promise<void> {
 
 export async function togglePlayback(): Promise<void> {
   if (!usePlayerStore.getState().media) return;
+  // Stop any frame-step highlight and let mpv's pause event through again.
+  clearStepDirection();
   try {
     // Playback must start from the exact resting frame, never a keyframe preview.
     if (usePlayerStore.getState().paused) await settleExactSeek();
@@ -457,9 +496,8 @@ export async function nudge(
   distance: "short" | "long",
 ): Promise<void> {
   if (!usePlayerStore.getState().media) return;
-  const { playback } = useSettingsStore.getState();
   const { timePos, duration } = usePlayerStore.getState();
-  const amount = distance === "long" ? playback.seekLong : playback.seekShort;
+  const amount = distance === "long" ? SEEK_LONG_SECONDS : SEEK_SHORT_SECONDS;
   const delta = direction === "forward" ? amount : -amount;
   const target = Math.min(Math.max(0, timePos + delta), duration || timePos + Math.abs(delta));
 
@@ -479,12 +517,7 @@ async function pumpStepQueue(): Promise<void> {
   try {
     while (stepQueue.length > 0 && epoch === stepEpoch) {
       const first = stepQueue[0];
-      const { playback } = useSettingsStore.getState();
-      const delta = frameStepDeltaSeconds(
-        playback.frameStepMode,
-        first.direction,
-        usePlayerStore.getState().video,
-      );
+      const delta = frameStepDeltaSeconds(first.direction, usePlayerStore.getState().video);
       // Consecutive backward taps are one target when the frame duration is
       // reliable (CFR Auto/Fast): one exact relative seek replaces N separate
       // GOP decodes. Forward and VFR/Accurate steps stay one at a time.
@@ -592,6 +625,7 @@ function createStepWait(mode: "seek" | "position", previous: number, timeoutMs: 
 
 export function stepFrame(direction: 1 | -1, repeat = false): Promise<void> {
   if (!usePlayerStore.getState().media) return Promise.resolve();
+  markStepActivity(direction);
   // OS key-repeat should drive stepping at the decoder's pace, not build a
   // backlog of dozens of queued frames while a slow backward decode runs.
   if (repeat && (stepRunning || stepQueue.length > 0)) return Promise.resolve();

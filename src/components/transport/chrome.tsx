@@ -23,10 +23,12 @@ interface TipProps {
 }
 
 /**
- * Hover/focus tooltip that sits above a control.
+ * Hover-only tooltip that sits above a control.
  *
  * Deliberately not `title`: the native tooltip cannot show a keycap and would
  * double up with this one, so callers pass an empty `title` on the control.
+ * Focus alone must not pin the tooltip over the transport; it hides as soon
+ * as the pointer leaves the control even while the button keeps focus.
  */
 export function Tip({ label, hint, children, className }: TipProps) {
   const [shown, setShown] = useState(false);
@@ -35,19 +37,19 @@ export function Tip({ label, hint, children, className }: TipProps) {
 
   return (
     <span
-      className={cn("group/tip relative inline-flex", className)}
+      className={cn("relative inline-flex", className)}
       onPointerEnter={() => setShown(true)}
       onPointerLeave={() => setShown(false)}
-      onFocus={() => setShown(true)}
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setShown(false);
-      }}
     >
       {children}
       <span
         ref={tipRef}
         role="tooltip"
-        className="pointer-events-none absolute bottom-[calc(100%_+_9px)] left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-md border border-line/80 bg-[#0b0e12] px-2 py-1 text-[0.625rem] leading-none text-muted opacity-0 shadow-[0_14px_32px_-16px_rgba(0,0,0,0.95)] transition-opacity duration-150 group-hover/tip:opacity-100 group-focus-within/tip:opacity-100"
+        aria-hidden={!shown}
+        className={cn(
+          "pointer-events-none absolute bottom-[calc(100%_+_9px)] left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-md border border-line/80 bg-[#0b0e12] px-2 py-1 text-[0.625rem] leading-none text-muted shadow-[0_14px_32px_-16px_rgba(0,0,0,0.95)] transition-opacity duration-150",
+          shown ? "opacity-100" : "opacity-0",
+        )}
       >
         <span>{label}</span>
         {hint ? (

@@ -21,7 +21,9 @@ interface PlayerStore {
   loadingPath: string | null;
   /** Frame-step commands accepted by the queue but not yet landed. */
   stepPending: number;
-  /** Last measured request→completion seek latency, for the settings panel. */
+  /** Direction of the active frame-step gesture, or null when idle. */
+  stepDirection: 1 | -1 | null;
+  /** Last measured request→completion seek latency, used by the automatic seek debounce. */
   seekLatencyMs: number | null;
 }
 
@@ -40,6 +42,7 @@ const initial: PlayerStore = {
   subtitleVisible: true,
   loadingPath: null,
   stepPending: 0,
+  stepDirection: null,
   seekLatencyMs: null,
 };
 
@@ -58,11 +61,19 @@ export const playerActions = {
       paused: true,
       seeking: false,
       stepPending: 0,
+      stepDirection: null,
     });
   },
 
   setError(error: PlayerError): void {
-    usePlayerStore.setState({ status: "error", error, paused: true, loadingPath: null });
+    usePlayerStore.setState({
+      status: "error",
+      error,
+      paused: true,
+      loadingPath: null,
+      stepPending: 0,
+      stepDirection: null,
+    });
   },
 
   setMedia(media: MediaInfo): void {
@@ -76,6 +87,7 @@ export const playerActions = {
       capturing: false,
       loadingPath: null,
       stepPending: 0,
+      stepDirection: null,
     });
   },
 
@@ -118,6 +130,12 @@ export const playerActions = {
 
   setStepPending(stepPending: number): void {
     usePlayerStore.setState({ stepPending });
+  },
+
+  setStepDirection(stepDirection: 1 | -1 | null): void {
+    if (usePlayerStore.getState().stepDirection !== stepDirection) {
+      usePlayerStore.setState({ stepDirection });
+    }
   },
 
   setSeekLatency(seekLatencyMs: number | null): void {

@@ -67,17 +67,17 @@ so a whole directory can be browsed without leaving the player.
    and mirrors them in `src/lib/performance.ts`: Windows Auto prefers D3D11
    with WGL as fallback; cache profile follows installed RAM (≤8 GiB Low,
    ≤16 GiB Balanced, otherwise Generous; 64/128/256 MiB budgets); thumbnail
-   probes use one worker on low-end machines and two otherwise; Auto seek
-   debounce follows the last measured latency. Render path and cache profile
+   probes use one worker on low-end machines and two otherwise; preview seek
+   debounce follows the last measured latency automatically. Render path and cache profile
    are read from the persisted settings file in Rust before the surface is
    created, so changing them applies on the next launch. Keep both copies of
    the policy and their tests in sync.
-   Frame stepping has its own Auto policy (`playback.frameStepMode`): forward
-   steps use mpv `frame-step`; backward steps use an exact relative seek by
+   Frame stepping uses one automatic policy: forward steps use mpv
+   `frame-step`; backward steps use an exact relative seek by
    `1/fps` on constant-frame-rate video and the exact `frame-back-step` on VFR.
-   Fast applies the relative seek to VFR too (nearest frame); Accurate always
-   uses mpv's step commands. Never make stepping keyframe-only or approximate
-   in Auto.
+   Never make stepping keyframe-only or approximate. Short and long seek
+   shortcuts use fixed 5 s and 30 s intervals; there are no input/seeking
+   tuning controls in Settings.
 
 ## Requirements
 
@@ -149,8 +149,11 @@ docs/screenshots/         README screenshots
   flight (so holding an arrow advances at decoder pace without a backlog), and
   any seek, jump, capture or file switch cancels queued steps. Consecutive
   backward taps coalesce into one exact `count / fps` relative seek on CFR
-  Auto/Fast; forward and VFR/Accurate steps stay one at a time. Do not cancel
-  discrete taps on key-up.
+  video; forward and VFR steps stay one at a time. Do not cancel discrete taps
+  on key-up. `stepDirection` keeps the active step button highlighted across
+  the gaps in a held key press (plus a short linger) instead of flashing a
+  pending count. While a step gesture is active, ignore mpv's transient
+  `paused: false` report so the play/pause button does not flicker.
 - Drag previews are keyframe-only and may overlap; discrete navigation, clicks
   and the first real drag move dispatch immediately, while a release or another
   exact seek is dispatched at once. Every preview target is followed by an
@@ -161,8 +164,9 @@ docs/screenshots/         README screenshots
   without movement must not send a scrub seek.
 - Menus and tooltips may extend over the video, but every visible overlay must
   be registered with `useVideoOverlay(ref, active)`. `Tip` registers only while
-  hovered/focused, `Menu` while open, and the timeline hover label while
-  visible; the overlay module tests `[data-video-stage]` overlap, sends each
+  hovered, `Menu` while open, and the timeline hover label while visible; a
+  focused button must not keep a tooltip visible. The overlay module tests
+  `[data-video-stage]` overlap, sends each
   unclipped rect plus the computed border radius, and updates the native window
   region while at least one is active. Windows intersects the rounded hole with
   the surface, so edges clipped by the stage stay square. If you add a new
@@ -290,11 +294,14 @@ Manual smoke test for playback/capture changes:
    toggles playback/fullscreen, and that the docked Settings drawer and toast
    strip shrink the video viewport instead of covering it.
 2. Drag the seek bar (fast keyframe previews while moving, exact frame on
-   release), then step forward/backward across a GOP.
+   release), then step forward/backward across a GOP. Holding an arrow should
+   keep one step button highlighted without flashing numbers or flipping the
+   play/pause icon; tooltips should disappear when the pointer leaves even if
+   the button still has keyboard focus.
 3. Capture with `s` and `S`; verify the preview frame and the saved file match,
    including ASS styling/PGS bitmaps, and that collision suffixes appear.
-4. Switch **Render path** / **Cache profile** / seek debounce, restart the app,
-   and confirm the runtime row, surface and capture still work; the saved image
+4. Switch **Render path** / **Cache profile**, restart the app, and confirm the
+   runtime row, surface and capture still work; the saved image
    must remain native resolution.
 5. Toggle subtitles/audio tracks, load an external subtitle, restart the app and
    confirm settings persist.
