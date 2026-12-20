@@ -1,5 +1,4 @@
 import CaptureFlash from "./CaptureFlash";
-import CaptureToastStack from "./CaptureToastStack";
 import FolderSidebar from "./FolderSidebar";
 import SettingsDrawer from "./SettingsDrawer";
 import TopBar from "./TopBar";
@@ -14,7 +13,6 @@ export default function AppShell() {
         <VideoSurfaceArea />
         <SettingsDrawer />
       </div>
-      <CaptureToastStack />
       <TransportBar />
 
       <CaptureFlash />

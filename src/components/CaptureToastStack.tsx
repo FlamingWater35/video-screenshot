@@ -1,7 +1,9 @@
 import { AlertTriangle, Camera, FolderOpen, Info, X } from "lucide-react";
+import { useRef } from "react";
 
 import { cn } from "@/components/ui/primitives";
 import { revealItem } from "@/lib/bridge";
+import { useVideoOverlay } from "@/lib/video-overlays";
 import type { Toast, ToastKind } from "@/stores/uiStore";
 import { useUiStore } from "@/stores/uiStore";
 
@@ -19,6 +21,8 @@ const ACCENTS: Record<ToastKind, { border: string; icon: string }> = {
 
 function ToastItem({ toast }: { toast: Toast }) {
   const dismissToast = useUiStore((state) => state.dismissToast);
+  const ref = useRef<HTMLDivElement | null>(null);
+  useVideoOverlay(ref, true);
   const Icon = ICONS[toast.kind];
   const accent = ACCENTS[toast.kind];
 
@@ -37,6 +41,7 @@ function ToastItem({ toast }: { toast: Toast }) {
 
   return (
     <div
+      ref={ref}
       className={cn(
         "panel-surface animate-toast-in pointer-events-auto w-[320px] max-w-[calc(100vw-24px)] shrink-0 rounded-xl border-l-2 py-2.5 pl-3 pr-2.5",
         accent.border,
@@ -120,7 +125,7 @@ export default function CaptureToastStack() {
     <div
       aria-live="polite"
       aria-label="Notifications"
-      className="relative z-30 flex shrink-0 flex-wrap items-stretch justify-end gap-2 px-3 pb-2"
+      className="pointer-events-none absolute bottom-full right-3 z-40 flex w-max max-w-[calc(100vw-24px)] flex-wrap items-stretch justify-end gap-2 pb-2"
     >
       {visible.map((toast) => (
         <ToastItem key={toast.id} toast={toast} />

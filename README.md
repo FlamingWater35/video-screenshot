@@ -70,9 +70,11 @@ second `ffmpeg -ss`.
   HEVC, AV1, VP9 and ProRes handled by FFmpeg through libmpv. Hardware decoding
   follows `hwdec=auto-safe`.
 - **Chrome that stays out of the picture**: the top bar, folder sidebar,
-  transport dock, docked settings column and toast strip are laid out around
-  the video; on Windows the native video surface is a child window above the
-  WebView, synced to the viewport, so nothing permanent covers the frame.
+  transport dock and docked settings column are laid out around the video, and
+  capture toasts float above the frame without moving it. On Windows the native
+  video surface is a child window above the WebView, synced to the viewport,
+  with registered rounded cut-outs for menus, tooltips and toasts, so nothing
+  permanent covers the frame.
 - **Responsive, two-tier seeking**: dragging the rail plays fast keyframe
   previews so the picture follows the pointer, while releasing always lands on
   the exact frame. Preview seeks may overlap and the first move and discrete

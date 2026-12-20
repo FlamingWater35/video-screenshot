@@ -37,20 +37,23 @@ so a whole directory can be browsed without leaving the player.
    `useSettingsPersistence` + `settings-storage.ts`; the store is the source of
    truth at runtime.
 7. **Overlays above the native video must be registered.** The top bar, folder
-   sidebar, transport dock, docked settings drawer and toast strip are laid out
-   around `VideoSurfaceArea` in normal flow. On Windows the native video is a
+   sidebar, transport dock and docked settings drawer are laid out around
+   `VideoSurfaceArea` in normal flow. On Windows the native video is a
    child window above WebView2 and reports its rectangle through
    `set_video_bounds`; `set_video_visible` hides it for loading/empty stages
    and the platform forwards mouse gestures as `video-*` events (`listen` in
    `VideoSurfaceArea`). Transient HTML overlays that need to paint above the
-   frame (transport menus, tooltips, timeline hover label) register their
+   frame (transport menus, tooltips, timeline hover label, capture toasts) register their
    visible element with `useVideoOverlay` from `src/lib/video-overlays.ts`.
    That module sends stage-relative unclipped rects and each element's border
    radius to `set_video_overlays`; Windows cuts matching rounded holes out of
    both native video windows with `SetWindowRgn`. Do not position HTML over the
    video without registering it, and do not clamp menus into the dock as a
    workaround; the Linux command is a no-op because the WebView already paints
-   above the GL area. Capture feedback belongs on the chrome/toast strip.
+   above the GL area. Capture toasts float above the transport dock's top edge
+   over the bottom-right of the stage without changing its bounds; keep them
+   out of the flex flow and register every visible toast item. Capture feedback
+   belongs on the chrome/toast overlay.
 8. **The folder browser is part of the layout.** `FolderSidebar` sits in normal
    flow to the left of the video, not on top of it. Selecting a folder opens
    the first video by filename (A–Z) when at least one video exists; the chosen
@@ -291,8 +294,9 @@ Manual smoke test for playback/capture changes:
 
 1. Open an MKV with ASS subtitles; confirm the video fills the area between
    the top bar and the transport dock, that clicking/double-clicking it
-   toggles playback/fullscreen, and that the docked Settings drawer and toast
-   strip shrink the video viewport instead of covering it.
+   toggles playback/fullscreen, that the docked Settings drawer shrinks the
+   video viewport instead of covering it, and that capture toasts float over
+   the frame without resizing or moving it.
 2. Drag the seek bar (fast keyframe previews while moving, exact frame on
    release), then step forward/backward across a GOP. Holding an arrow should
    keep one step button highlighted without flashing numbers or flipping the

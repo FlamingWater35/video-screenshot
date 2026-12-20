@@ -17,6 +17,7 @@ import PlaybackControls from "./PlaybackControls";
 import TimelineScrubber from "./TimelineScrubber";
 import TrackControls from "./TrackControls";
 import CaptureButtons from "./CaptureButtons";
+import CaptureToastStack from "./CaptureToastStack";
 import { Menu } from "@/components/transport/chrome";
 import { SLIDER_TONE, Skeleton, Slider, cn } from "@/components/ui/primitives";
 import { formatFps, formatTimecode, frameAt } from "@/lib/format";
@@ -208,6 +209,7 @@ export default function TransportBar() {
 
   return (
     <div className="relative z-30 shrink-0 bg-void px-3 pb-3 pt-2">
+      <CaptureToastStack />
       <div className="mx-auto w-full max-w-[1360px]">
         <div
           aria-busy={loading}
