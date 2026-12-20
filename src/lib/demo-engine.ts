@@ -210,6 +210,7 @@ export class DemoEngine {
   private time = 1_004.52;
   private paused = true;
   private speed = 1;
+  private seekSequence = 0;
   private loaded = false;
 
   attach(listener: Listener): void {
@@ -286,15 +287,18 @@ export class DemoEngine {
     else this.startTimer();
   }
 
-  seek(seconds: number): void {
+  seek(seconds: number): number {
+    const seekId = ++this.seekSequence;
     this.emit({ event: "seeking", data: true });
     this.time = Math.min(DURATION, Math.max(0, seconds));
     this.emit({ event: "timePos", data: this.time });
     this.emit({ event: "seeking", data: false });
+    this.emit({ event: "seekSettled", data: seekId });
+    return seekId;
   }
 
-  seekRelative(delta: number): void {
-    this.seek(this.time + delta);
+  seekRelative(delta: number): number {
+    return this.seek(this.time + delta);
   }
 
   step(direction: 1 | -1): void {

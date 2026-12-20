@@ -57,9 +57,13 @@ so a whole directory can be browsed without leaving the player.
    sort only changes the sidebar order. Sort, layout and thumbnails never
    change the playback engine or the captured frame. The sidebar can collapse
    to a 40 px reopen rail; that preference is persisted with sort and layout.
-9. **Performance is automatic by default, accuracy is not negotiable.**
-   Every seek (including scrubbing) is `absolute+exact`; never add
-   keyframe-only preview seeks. `engine/performance.rs` owns the auto policies
+9. **Performance is automatic by default, accuracy at rest is not negotiable.**
+   Dragging the timeline plays fast two-tier previews: keyframe-only
+   `absolute+keyframes` seeks while the pointer moves, followed by an
+   `absolute+exact` landing on release or when the burst settles. The exact
+   landing is always owed; never replace it with a keyframe or skip it based on
+   `time-pos`. Capture, stepping, playback and every non-drag seek wait for the
+   exact frame. `engine/performance.rs` owns the auto policies
    and mirrors them in `src/lib/performance.ts`: Windows Auto prefers D3D11
    with WGL as fallback; cache profile follows installed RAM (≤8 GiB Low,
    ≤16 GiB Balanced, otherwise Generous; 64/128/256 MiB budgets); thumbnail
@@ -147,11 +151,14 @@ docs/screenshots/         README screenshots
   backward taps coalesce into one exact `count / fps` relative seek on CFR
   Auto/Fast; forward and VFR/Accurate steps stay one at a time. Do not cancel
   discrete taps on key-up.
-- Seeks are exact and single-in-flight during a drag. Discrete navigation and
-  the first real drag move dispatch immediately; the pointer release target
-  pre-empts an already-started preview seek, and stale completions are ignored
-  until the new `MPV_EVENT_SEEK` start is observed. A pointer-down without
-  movement must not send a scrub seek.
+- Drag previews are keyframe-only and may overlap; discrete navigation, clicks
+  and the first real drag move dispatch immediately, while a release or another
+  exact seek is dispatched at once. Every preview target is followed by an
+  exact landing at the final target; `settleExactSeek()` awaits it before
+  capture, stepping, playback or other position-dependent work. Seeks are
+  asynchronous commands identified by an id; `seekSettled` reports the settled
+  id and must not be inferred from `seeking: false` alone. A pointer-down
+  without movement must not send a scrub seek.
 - Menus and tooltips may extend over the video, but every visible overlay must
   be registered with `useVideoOverlay(ref, active)`. `Tip` registers only while
   hovered/focused, `Menu` while open, and the timeline hover label while
@@ -282,8 +289,8 @@ Manual smoke test for playback/capture changes:
    the top bar and the transport dock, that clicking/double-clicking it
    toggles playback/fullscreen, and that the docked Settings drawer and toast
    strip shrink the video viewport instead of covering it.
-2. Drag the seek bar (exact frames, no GOP jumps), release, then step
-   forward/backward across a GOP.
+2. Drag the seek bar (fast keyframe previews while moving, exact frame on
+   release), then step forward/backward across a GOP.
 3. Capture with `s` and `S`; verify the preview frame and the saved file match,
    including ASS styling/PGS bitmaps, and that collision suffixes appear.
 4. Switch **Render path** / **Cache profile** / seek debounce, restart the app,

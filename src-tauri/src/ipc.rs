@@ -137,6 +137,8 @@ pub enum PlayerEvent {
     VideoParams(Option<VideoParams>),
     Media(MediaInfo),
     Seeking(bool),
+    /// The seek command identified by this id reached a playback restart.
+    SeekSettled(u64),
     CaptureComplete(CaptureResult),
     #[allow(dead_code)]
     Error(PlayerError),

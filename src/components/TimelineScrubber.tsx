@@ -8,7 +8,8 @@
  * Performance contract: this component subscribes to `timePos` directly so the
  * 60 Hz playback updates never reach `TransportBar`. While dragging it keeps a
  * local preview position and hands the first real move to the seek scheduler
- * immediately; the exact release seek flushes (and may pre-empt) at once.
+ * immediately for a fast keyframe preview; releasing dispatches the exact
+ * landing at once.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";

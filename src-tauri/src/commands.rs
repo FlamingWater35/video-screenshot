@@ -109,17 +109,17 @@ pub fn player_set_pause(state: State<'_, AppState>, paused: bool) -> Result<(), 
 }
 
 #[tauri::command]
-pub fn player_seek_scrub(state: State<'_, AppState>, seconds: f64) -> Result<(), AppError> {
+pub fn player_seek_scrub(state: State<'_, AppState>, seconds: f64) -> Result<u64, AppError> {
     state.engine()?.seek_scrub(seconds)
 }
 
 #[tauri::command]
-pub fn player_seek_exact(state: State<'_, AppState>, seconds: f64) -> Result<(), AppError> {
+pub fn player_seek_exact(state: State<'_, AppState>, seconds: f64) -> Result<u64, AppError> {
     state.engine()?.seek_exact(seconds)
 }
 
 #[tauri::command]
-pub fn player_seek_relative(state: State<'_, AppState>, delta: f64) -> Result<(), AppError> {
+pub fn player_seek_relative(state: State<'_, AppState>, delta: f64) -> Result<u64, AppError> {
     state.engine()?.seek_relative(delta)
 }
 

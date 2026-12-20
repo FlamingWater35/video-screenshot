@@ -7,26 +7,37 @@ import { playerActions, usePlayerStore } from "@/stores/playerStore";
 import { buildCaptureOptions, useSettingsStore } from "@/stores/settingsStore";
 import { useUiStore } from "@/stores/uiStore";
 
-interface PendingSeek {
-  target: number;
-  exact: boolean;
-}
-
 interface StepTask {
   direction: 1 | -1;
   resolve: () => void;
 }
 
-let seekRequestedAt: number | null = null;
-let pendingSeek: PendingSeek | null = null;
-let pendingSeekUrgent = false;
-let seekTimer: ReturnType<typeof setTimeout> | null = null;
-let seekSafetyTimer: ReturnType<typeof setTimeout> | null = null;
-let seekInFlight = false;
-let seekStartSeen = false;
-let seekAwaitingNewStart = false;
-let seekGeneration = 0;
-let flushQueued = false;
+interface SeekRecord {
+  kind: "preview" | "exact" | "relative";
+  startedAt: number;
+  target: number | null;
+}
+
+interface SettleWaiter {
+  minId: number;
+  resolve: () => void;
+}
+
+const PREVIEW_SETTLE_DELAY_MS = 180;
+const SEEK_SETTLE_TIMEOUT_MS = 5_000;
+
+let previewTimer: ReturnType<typeof setTimeout> | null = null;
+let previewIdleTimer: ReturnType<typeof setTimeout> | null = null;
+let previewQueued: number | null = null;
+let needsExact = false;
+let latestTarget: number | null = null;
+let lastPreviewDispatchAt = Number.NEGATIVE_INFINITY;
+let outstandingSeeks = new Map<number, SeekRecord>();
+let settledSeekId = 0;
+let lastLatencySeekId = 0;
+let settleWaiters: SettleWaiter[] = [];
+let pendingDispatches = new Set<Promise<number | null>>();
+let schedulerEpoch = 0;
 let stepQueue: StepTask[] = [];
 let stepRunning = false;
 let stepEpoch = 0;
@@ -36,163 +47,233 @@ const thumbnailQueued = new Set<string>();
 const thumbnailInFlight = new Set<string>();
 
 /**
- * Seeks are always exact: keyframe-only previews skipped whole GOPs and jumped
- * the picture away from the requested time. To stay fast without skipping
- * frames, one preview seek is in flight at a time; newer targets replace the
- * pending one. Discrete navigation and the first real drag move dispatch
- * immediately, while a drag's in-flight seek may be pre-empted by the final
- * exact release target once mpv has acknowledged that the seek started.
+ * Two-tier seeking, following the approach used by Subtitle Edit's mpv
+ * backend: drag previews use fast keyframe seeks, while the resting frame is
+ * always exact. The exact landing is queued when the pointer is released (or
+ * when the burst settles), and operations that read the frame wait for it.
+ * Commands are asynchronous, so preview seeks may overlap and a newer target
+ * is never blocked behind a slow exact decode.
  */
-function finishInFlightSeek(): void {
-  if (!seekInFlight) return;
-  seekInFlight = false;
-  seekStartSeen = false;
-  seekAwaitingNewStart = false;
-  if (seekSafetyTimer !== null) {
-    clearTimeout(seekSafetyTimer);
-    seekSafetyTimer = null;
+function clearPreviewTimer(): void {
+  if (previewTimer !== null) {
+    clearTimeout(previewTimer);
+    previewTimer = null;
   }
-  if (pendingSeek !== null && seekTimer === null) scheduleSeekFlush();
 }
 
-function scheduleSeekFlush(): void {
-  if (flushQueued) return;
-  flushQueued = true;
-  queueMicrotask(() => {
-    flushQueued = false;
-    if (!seekInFlight && pendingSeek !== null && seekTimer === null) dispatchPendingSeek();
-  });
+function clearPreviewIdleTimer(): void {
+  if (previewIdleTimer !== null) {
+    clearTimeout(previewIdleTimer);
+    previewIdleTimer = null;
+  }
 }
 
-function dispatchPendingSeek(preempt = false): void {
-  if (pendingSeek === null) return;
-  if (seekInFlight) {
-    if (!preempt || !seekStartSeen || seekAwaitingNewStart) return;
-  }
-  const superseding = seekInFlight;
-  const next = pendingSeek;
-  pendingSeek = null;
-  pendingSeekUrgent = false;
-  if (seekTimer !== null) {
-    clearTimeout(seekTimer);
-    seekTimer = null;
-  }
-  if (seekSafetyTimer !== null) {
-    clearTimeout(seekSafetyTimer);
-    seekSafetyTimer = null;
-  }
-  seekInFlight = true;
-  seekStartSeen = false;
-  seekAwaitingNewStart = superseding && preempt;
-  seekRequestedAt = performance.now();
-  const generation = ++seekGeneration;
-  seekSafetyTimer = setTimeout(() => {
-    if (generation !== seekGeneration) return;
-    seekSafetyTimer = null;
-    seekRequestedAt = null;
-    finishInFlightSeek();
-  }, 5_000);
-
-  const request = next.exact ? bridge.seekExact(next.target) : bridge.seekScrub(next.target);
-  void request.catch((error) => {
-    reportError(error);
-    if (generation === seekGeneration) finishInFlightSeek();
-  });
+function cancelPreviewWork(): void {
+  clearPreviewTimer();
+  clearPreviewIdleTimer();
+  previewQueued = null;
 }
 
-function requestSeek(
-  targetSeconds: number,
-  exact: boolean,
-  urgent: boolean,
-  leading = false,
-): void {
+function armPreviewIdleTimer(): void {
+  clearPreviewIdleTimer();
+  previewIdleTimer = setTimeout(() => {
+    previewIdleTimer = null;
+    if (needsExact && latestTarget !== null) void settleExactSeek();
+  }, PREVIEW_SETTLE_DELAY_MS);
+}
+
+function registerSeek(id: number, record: SeekRecord): void {
+  if (!Number.isFinite(id) || id <= 0) return;
+  if (id <= settledSeekId) {
+    settleRecord(id, record);
+    return;
+  }
+  outstandingSeeks.set(id, record);
+}
+
+function settleRecord(id: number, record: SeekRecord): void {
+  outstandingSeeks.delete(id);
+  if (id < lastLatencySeekId) return;
+  lastLatencySeekId = id;
+  const elapsed = performance.now() - record.startedAt;
+  if (Number.isFinite(elapsed) && elapsed >= 0 && elapsed <= 10_000) {
+    playerActions.setSeekLatency(elapsed);
+  }
+}
+
+function dispatchSeek(
+  kind: SeekRecord["kind"],
+  target: number | null,
+  request: () => Promise<number>,
+): Promise<number | null> {
+  const startedAt = performance.now();
+  const epoch = schedulerEpoch;
+  let wrapped: Promise<number | null>;
+  wrapped = request()
+    .then((id) => {
+      if (epoch !== schedulerEpoch) return null;
+      registerSeek(id, { kind, startedAt, target });
+      return id;
+    })
+    .catch((error) => {
+      if (epoch === schedulerEpoch) reportError(error);
+      return null;
+    })
+    .finally(() => {
+      pendingDispatches.delete(wrapped);
+    });
+  pendingDispatches.add(wrapped);
+  return wrapped;
+}
+
+function dispatchPreviewTarget(target: number): void {
+  lastPreviewDispatchAt = performance.now();
+  needsExact = true;
+  void dispatchSeek("preview", target, () => bridge.seekScrub(target));
+}
+
+function requestPreview(target: number, leading: boolean): void {
+  previewQueued = target;
+  needsExact = true;
+  armPreviewIdleTimer();
+  if (previewTimer !== null) return;
+
+  const { playback } = useSettingsStore.getState();
+  const delay = debounceDelayMs(playback.debounceMode, usePlayerStore.getState().seekLatencyMs);
+  const elapsed = performance.now() - lastPreviewDispatchAt;
+  if (leading && elapsed >= delay) {
+    const queued = previewQueued;
+    previewQueued = null;
+    if (queued !== null) dispatchPreviewTarget(queued);
+    return;
+  }
+  const waitMs = leading ? Math.max(0, delay - elapsed) : delay;
+  previewTimer = setTimeout(() => {
+    previewTimer = null;
+    const queued = previewQueued;
+    previewQueued = null;
+    if (queued !== null) dispatchPreviewTarget(queued);
+  }, waitMs);
+}
+
+function requestSeek(targetSeconds: number, exact: boolean, leading = false): void {
   // A seek or jump supersedes any queued frame steps; otherwise a long step
   // backlog would keep landing after the user already navigated elsewhere.
   resetStepQueue();
   const { duration } = usePlayerStore.getState();
   const target = Math.min(Math.max(0, targetSeconds), duration || targetSeconds);
+  latestTarget = target;
   playerActions.setTimePos(target);
-  pendingSeek = { target, exact };
-  pendingSeekUrgent = urgent;
 
-  if (urgent) {
-    if (seekTimer !== null) {
-      clearTimeout(seekTimer);
-      seekTimer = null;
+  if (exact) {
+    cancelPreviewWork();
+    needsExact = false;
+    void dispatchSeek("exact", target, () => bridge.seekExact(target));
+    return;
+  }
+  requestPreview(target, leading);
+}
+
+function resolveSettledWaiters(through: number): void {
+  const ready: SettleWaiter[] = [];
+  const remaining: SettleWaiter[] = [];
+  for (const waiter of settleWaiters) {
+    if (waiter.minId <= through) ready.push(waiter);
+    else remaining.push(waiter);
+  }
+  settleWaiters = remaining;
+  for (const waiter of ready) waiter.resolve();
+}
+
+/** Called by the bridge for each `seekSettled` event from mpv. */
+export function handleSeekSettled(id: number): void {
+  if (!Number.isFinite(id) || id <= 0) return;
+  if (id > settledSeekId) {
+    settledSeekId = id;
+    const finished = [...outstandingSeeks.entries()]
+      .filter(([seekId]) => seekId <= id)
+      .sort((a, b) => a[0] - b[0]);
+    for (const [seekId, record] of finished) settleRecord(seekId, record);
+  }
+  resolveSettledWaiters(id);
+}
+
+/** Keeps the timeline on the requested target while keyframe previews land. */
+export function handleTimePos(value: number): void {
+  if (needsExact) return;
+  for (const record of outstandingSeeks.values()) {
+    if (record.kind === "preview") return;
+  }
+  playerActions.setTimePos(value);
+}
+
+function createSettledWait(minId: number, timeoutMs: number): StepWait {
+  let settled = false;
+  let resolvePromise: () => void = () => {};
+  const promise = new Promise<void>((resolve) => {
+    resolvePromise = resolve;
+  });
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const finish = (): void => {
+    if (settled) return;
+    settled = true;
+    if (timer !== null) clearTimeout(timer);
+    const index = settleWaiters.indexOf(waiter);
+    if (index >= 0) settleWaiters.splice(index, 1);
+    resolvePromise();
+  };
+  const waiter: SettleWaiter = { minId, resolve: finish };
+  if (minId <= settledSeekId) finish();
+  else {
+    timer = setTimeout(finish, timeoutMs);
+    settleWaiters.push(waiter);
+  }
+  return { promise, cancel: finish };
+}
+
+/**
+ * Guarantees the resting frame is exact before capture, stepping, playback or
+ * any other position-dependent command. Sends the deferred exact landing if
+ * needed and waits for all queued seeks through the latest id to settle.
+ */
+export async function settleExactSeek(): Promise<void> {
+  const epoch = schedulerEpoch;
+  while (epoch === schedulerEpoch) {
+    const pending = [...pendingDispatches];
+    if (pending.length > 0) await Promise.all(pending);
+    if (epoch !== schedulerEpoch) return;
+
+    if (needsExact && latestTarget !== null) {
+      const target = latestTarget;
+      cancelPreviewWork();
+      needsExact = false;
+      await dispatchSeek("exact", target, () => bridge.seekExact(target));
+      if (epoch !== schedulerEpoch) return;
+      continue;
     }
-    if (!seekInFlight) dispatchPendingSeek();
-    else dispatchPendingSeek(true);
+
+    const maxId = outstandingSeeks.size > 0 ? Math.max(...outstandingSeeks.keys()) : 0;
+    if (maxId <= 0) return;
+    await createSettledWait(maxId, SEEK_SETTLE_TIMEOUT_MS).promise;
+    if (epoch !== schedulerEpoch) return;
+    if (needsExact) continue;
     return;
   }
-  if (seekInFlight || seekTimer !== null) return;
-
-  if (leading) {
-    dispatchPendingSeek();
-    return;
-  }
-  const { playback } = useSettingsStore.getState();
-  const delay = debounceDelayMs(playback.debounceMode, usePlayerStore.getState().seekLatencyMs);
-  if (delay <= 0) {
-    dispatchPendingSeek();
-    return;
-  }
-  seekTimer = setTimeout(() => {
-    seekTimer = null;
-    dispatchPendingSeek();
-  }, delay);
-}
-
-/**
- * Called by `usePlayerBridge` when mpv signals the start of a seek. The
- * discrete `MPV_EVENT_SEEK` signal guarantees this arrives even if libmpv
- * coalesces the corresponding property change.
- */
-export function seekStarted(): void {
-  if (!seekInFlight) return;
-  seekStartSeen = true;
-  seekAwaitingNewStart = false;
-  if (pendingSeek !== null && pendingSeekUrgent) dispatchPendingSeek(true);
-}
-
-/**
- * Called by `usePlayerBridge` when mpv reports `seeking: false`. Returns the
- * request→completion latency and releases the next pending target.
- */
-export function completeSeek(now = performance.now()): number | null {
-  if (!seekInFlight) return null;
-  // A superseded seek may still deliver its completion event just after the
-  // pre-empting command was sent. Ignore it until the new seek has started.
-  if (seekAwaitingNewStart) {
-    return null;
-  }
-  const started = seekRequestedAt;
-  seekRequestedAt = null;
-  let latency: number | null = null;
-  if (started !== null) {
-    const value = now - started;
-    if (Number.isFinite(value) && value >= 0 && value <= 10_000) latency = value;
-  }
-  finishInFlightSeek();
-  return latency;
 }
 
 /** Drops queued seeks/timers (media changed or the file is being replaced). */
 export function resetSeekScheduler(): void {
-  if (seekTimer !== null) {
-    clearTimeout(seekTimer);
-    seekTimer = null;
-  }
-  if (seekSafetyTimer !== null) {
-    clearTimeout(seekSafetyTimer);
-    seekSafetyTimer = null;
-  }
-  pendingSeek = null;
-  pendingSeekUrgent = false;
-  seekInFlight = false;
-  seekStartSeen = false;
-  seekAwaitingNewStart = false;
-  seekRequestedAt = null;
-  seekGeneration += 1;
+  schedulerEpoch += 1;
+  cancelPreviewWork();
+  needsExact = false;
+  latestTarget = null;
+  lastPreviewDispatchAt = Number.NEGATIVE_INFINITY;
+  outstandingSeeks.clear();
+  pendingDispatches.clear();
+  settledSeekId = 0;
+  lastLatencySeekId = 0;
+  const waiters = settleWaiters.splice(0);
+  for (const waiter of waiters) waiter.resolve();
 }
 
 /** Drops queued frame steps and resolves their callers. Also used by tests. */
@@ -356,6 +437,8 @@ export async function loadExternalSubtitle(): Promise<void> {
 export async function togglePlayback(): Promise<void> {
   if (!usePlayerStore.getState().media) return;
   try {
+    // Playback must start from the exact resting frame, never a keyframe preview.
+    if (usePlayerStore.getState().paused) await settleExactSeek();
     await bridge.togglePause();
   } catch (error) {
     reportError(error);
@@ -363,9 +446,10 @@ export async function togglePlayback(): Promise<void> {
 }
 
 export async function seekTo(seconds: number, exact = true, leading = false): Promise<void> {
-  // Timeline drag moves are coalesced; releasing the pointer (exact) flushes
-  // the final target immediately. Both paths stay exact.
-  requestSeek(seconds, exact, exact, leading);
+  // Drag moves are fast keyframe previews; releasing the pointer sends the
+  // exact landing immediately. settleExactSeek() pays any deferred landing
+  // before capture, stepping or playback.
+  requestSeek(seconds, exact, leading);
 }
 
 export async function nudge(
@@ -379,9 +463,8 @@ export async function nudge(
   const delta = direction === "forward" ? amount : -amount;
   const target = Math.min(Math.max(0, timePos + delta), duration || timePos + Math.abs(delta));
 
-  // No keyframe shortcut: every landed target is the exact frame. Leading
-  // dispatch avoids an idle debounce wait for a discrete jump.
-  requestSeek(target, true, false, true);
+  // Discrete navigation lands on the exact frame immediately.
+  requestSeek(target, true);
 }
 
 interface StepWait {
@@ -427,18 +510,32 @@ async function pumpStepQueue(): Promise<void> {
       }
       if (epoch !== stepEpoch) break;
 
+      // Frame stepping starts from the exact resting frame, not a scrub
+      // keyframe or preview that is still settling.
+      await settleExactSeek();
+      if (epoch !== stepEpoch) break;
+
       const before = usePlayerStore.getState().timePos;
-      const waitMode = delta !== null || first.direction === -1 ? "seek" : "position";
-      const completion = createStepWait(waitMode, before, 4_000);
-      activeStepWait = completion;
+      let completion: StepWait | null = null;
       try {
         if (delta !== null) {
-          await bridge.seekRelative(delta * count);
+          const id = await dispatchSeek("relative", null, () => bridge.seekRelative(delta * count));
+          if (epoch !== stepEpoch) break;
+          if (id === null) {
+            const dropped = stepQueue.splice(0);
+            for (const pending of dropped) pending.resolve();
+            playerActions.setStepPending(0);
+            break;
+          }
+          completion = createSettledWait(id, 4_000);
+          activeStepWait = completion;
         } else {
+          completion = createStepWait(first.direction === -1 ? "seek" : "position", before, 4_000);
+          activeStepWait = completion;
           await bridge.stepFrame(first.direction);
         }
       } catch (error) {
-        completion.cancel();
+        completion?.cancel();
         if (activeStepWait === completion) activeStepWait = null;
         reportError(error);
         const dropped = stepQueue.splice(0);
@@ -446,13 +543,12 @@ async function pumpStepQueue(): Promise<void> {
         break;
       }
       if (epoch !== stepEpoch) {
-        completion.cancel();
+        completion?.cancel();
         if (activeStepWait === completion) activeStepWait = null;
         break;
       }
-      // A seek step waits for mpv's seek cycle (started → finished); a
-      // forward `frame-step` has no seek cycle and waits for timePos to move.
-      // This keeps back-to-back requests from being merged away by mpv.
+      // Relative seek steps wait for their `seekSettled`; forward frame-step
+      // and VFR frame-back-step wait for timePos or the seeking cycle.
       await completion.promise;
       if (activeStepWait === completion) activeStepWait = null;
       if (epoch !== stepEpoch) break;
@@ -561,6 +657,8 @@ export async function captureFrame(includeSubtitles: boolean): Promise<void> {
   resetStepQueue();
   playerActions.setCapturing(true);
   try {
+    // Never capture a transient keyframe preview: pay the exact landing first.
+    await settleExactSeek();
     await bridge.captureFrame(buildCaptureOptions(includeSubtitles));
   } catch (error) {
     reportError(error);

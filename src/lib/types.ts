@@ -111,6 +111,7 @@ export type PlayerEvent =
   | { event: "videoParams"; data: VideoParams }
   | { event: "media"; data: MediaInfo }
   | { event: "seeking"; data: boolean }
+  | { event: "seekSettled"; data: number }
   | { event: "captureComplete"; data: CaptureResult }
   | { event: "error"; data: PlayerError };
 

@@ -174,29 +174,38 @@ React (Zustand) ⇄ invoke() ⇄ Tauri commands ⇄ Arc<MpvEngine> ⇄ libmpv
   `track-list`, `video-params`, `path`, `media-title`. On change, the engine
   re-reads scalars and emits a typed event (`tracks` is assembled from
   `track-list/count` + per-index scalar properties).
+- Seek commands use `mpv_command_async` with an incrementing id. The event
+  thread correlates `MPV_EVENT_COMMAND_REPLY` (the seek was accepted) with
+  `MPV_EVENT_PLAYBACK_RESTART` (the frame settled) and emits `seekSettled(id)`
+  once per seek; `seeking` is still forwarded for the UI but is not treated as
+  proof that a specific seek completed.
 - High-frequency values (`timePos`) are consumed by leaf components only; the
   settings drawer and top bar never re-render at 60 Hz.
 
 ## 5. Transport semantics
 
-- **Every seek is exact**, including while dragging the timeline. Keyframe-only
-  `hr-seek=no` scrubbing was tried and removed: it skipped whole GOPs, so the
-  frame under the pointer was not the frame the decoder showed. `seek_scrub`
-  and `seek_exact` both issue `absolute+exact` with `hr-seek=yes`.
-- **Coalescing instead of keyframe skipping:** `playerController.ts` keeps one
-  seek in flight, lets newer targets replace the pending one, and dispatches
-  the latest target after a debounce. `DebounceMode` is `instant` (0 ms),
-  `balanced` (40 ms), `smooth` (80 ms) or `auto`. Auto starts at 24 ms and uses
-  the last measured request→`seeking:false` latency: below 90 ms → 12 ms,
-  below 200 ms → 32 ms, otherwise 64 ms. Discrete navigation and the first
-  real drag move dispatch immediately (letting go of the pointer without
-  moving sends no scrub seek at all). Releasing the pointer flushes the pending
-  exact target immediately: once mpv has acknowledged the in-flight seek's
-  start, the release target pre-empts it instead of waiting for an obsolete
-  decode. A pre-empted seek cannot complete the new one early: the scheduler
-  waits for the new seek cycle's start (`MPV_EVENT_SEEK`, forwarded as
-  `seeking: true`) and ignores stale `seeking: false` events until then. The
-  frame the user lands on is never a keyframe approximation.
+- **Two-tier seeking, following Subtitle Edit's mpv backend:** dragging the
+  timeline plays fast keyframe-only previews (`seek_scrub` → muted
+  `absolute+keyframes`), so the picture keeps up with the pointer. Every
+  resting seek—pointer release, click, jump, playback start, frame step and
+  capture—is an exact `absolute+exact` landing at the final target with
+  `hr-seek=yes`. The exact landing is always owed: it is sent on release (or
+  when the preview burst settles) and never skipped based on `time-pos`, since
+  a keyframe preview can sit seconds away from its requested time. Preview
+  seeks may overlap a slower previous preview instead of making a newer target
+  wait behind it. A pointer-down without movement sends no scrub seek at all.
+- **Debounce and asynchronous settlements:** `DebounceMode` is `instant`
+  (0 ms), `balanced` (40 ms), `smooth` (80 ms) or `auto`. Auto starts at
+  24 ms and uses the last measured seek latency (`seekSettled` command reply
+  plus `MPV_EVENT_PLAYBACK_RESTART`): below 90 ms → 12 ms, below 200 ms → 32 ms,
+  otherwise 64 ms. Discrete navigation and the first real drag move dispatch
+  immediately; later preview targets are coalesced. Each seek is sent with
+  `mpv_command_async` and carries an id; `seekSettled(id)` reports the settled
+  seek, and `seeking: false` alone is not a completion signal. The frontend
+  tracks outstanding ids and `settleExactSeek()` awaits the deferred exact
+  landing before capture, stepping, playback or other position-dependent work.
+  While a preview burst is pending the timeline stays on the requested target
+  instead of jumping to a keyframe preview's position.
 - **Frame step queue and Auto mode:** `frame-step` / `frame-back-step`
   commands return quickly and coalesce if issued back-to-back, so the frontend
   serializes them and waits for the observed `timePos` change (or seek cycle)
@@ -295,7 +304,7 @@ App
    │  └─ FolderThumbnail (lazy, cached JPEG data URL)
    ├─ VideoSurfaceArea (+ EmptyStage / LoadingStage)
    ├─ TransportBar
-   │  ├─ TimelineScrubber (pointer capture, coalesced exact seeks, hover time)
+│  ├─ TimelineScrubber (pointer capture, keyframe previews + exact landing)
    │  ├─ PlaybackControls
    │  ├─ SpeedMenu (snap-point slider popover + Reset to 1×)
    │  ├─ TrackControls (subs/audio)
@@ -456,10 +465,10 @@ and `test_video.mkv` (HEVC/ASS), the D3D11 Auto path (`vo=gpu`, zero-copy
 live. Live seek measurements on this machine were several hundred ms per
 exact 4K HEVC seek (release D3D11 median ~280 ms across target jumps), so
 Auto picks the short debounce; cache profiles are bounds, not a guarantee
-that a long-GOP seek decodes instantly. The coalescing test showed
+that a long-GOP seek decodes instantly. An earlier coalescing probe showed
    `seeking:false` can arrive before the refreshed frame position (about 2–6 ms
-   versus ~55 ms for the painted frame), so Auto latency measures mpv's seek
-   completion rather than display latency. Frame-step queueing was verified with
+   versus ~55 ms for the painted frame); the async seek id plus
+   `MPV_EVENT_PLAYBACK_RESTART` settlement replaces that inference. Frame-step queueing was verified with
    rapid backward/forward steps. A later direct-libmpv pass measured 4K HEVC
    exact seeks at ~237 ms median (vs ~50 ms for keyframe seeks that landed up
    to 7.9 s early); five serial backward steps cost ~1.2 s versus ~205 ms for
@@ -471,6 +480,14 @@ that a long-GOP seek decodes instantly. The coalescing test showed
    01:39.840. The harness also showed no benefit from VSync off while paused,
    `hdr-compute-peak=no` on its AMD GPU, or `frame-step` coalescing with
    `mute`; those knobs were left unchanged.
+Two-tier scrubbing was verified live in WebView2 against real libmpv with
+`Perfect_World.mp4` (1920×818 H.264, 25 fps): a timeline click settled one
+exact seek; a drag/rapid-drag emitted overlapping keyframe previews
+(`seeking:true` events before a shared `seekSettled`) and a release exact
+landing at the released target; pressing `s` immediately after release waited
+for that exact landing and wrote `Perfect_World_00-00-56.960_raw.png` at frame
+1,424. Play, pause, backward relative-seek stepping and forward frame-step all
+continued to work.
 Folder browsing was checked live on Windows with real libmpv: selecting a
 folder opens the first video by filename, the sidebar shows cached thumbnails
 and probed durations, sorting and the layout toggle work, clicking switches the

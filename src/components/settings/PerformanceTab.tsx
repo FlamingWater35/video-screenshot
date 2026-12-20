@@ -206,9 +206,11 @@ export default function PerformanceTab() {
         />
 
         <p className="text-[0.625rem] leading-relaxed text-muted">
-          Seeks always land on the exact frame. Coalescing only controls when the next decode
-          starts: newer targets replace older pending ones and one seek stays in flight at a time,
-          so a slow decoder never builds a backlog. Auto follows the last measured seek latency.
+          Dragging plays fast keyframe previews so the picture keeps up with the pointer; releasing
+          the rail always lands on the exact frame. Preview seeks may overlap and newer targets
+          replace older pending ones, so a slow decoder never builds a backlog. Capture, stepping
+          and playback wait for the exact resting frame. Auto follows the last measured seek
+          latency.
         </p>
 
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[0.625rem] text-faint">

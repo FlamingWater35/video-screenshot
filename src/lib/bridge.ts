@@ -192,31 +192,28 @@ export async function setPaused(paused: boolean): Promise<void> {
   await invoke("player_set_pause", { paused });
 }
 
-export async function seekScrub(seconds: number): Promise<void> {
+export async function seekScrub(seconds: number): Promise<number> {
   if (isDemo) {
-    demoEngine.seek(seconds);
-    return;
+    return demoEngine.seek(seconds);
   }
   guardTauri();
-  await invoke("player_seek_scrub", { seconds });
+  return await invoke<number>("player_seek_scrub", { seconds });
 }
 
-export async function seekExact(seconds: number): Promise<void> {
+export async function seekExact(seconds: number): Promise<number> {
   if (isDemo) {
-    demoEngine.seek(seconds);
-    return;
+    return demoEngine.seek(seconds);
   }
   guardTauri();
-  await invoke("player_seek_exact", { seconds });
+  return await invoke<number>("player_seek_exact", { seconds });
 }
 
-export async function seekRelative(delta: number): Promise<void> {
+export async function seekRelative(delta: number): Promise<number> {
   if (isDemo) {
-    demoEngine.seekRelative(delta);
-    return;
+    return demoEngine.seekRelative(delta);
   }
   guardTauri();
-  await invoke("player_seek_relative", { delta });
+  return await invoke<number>("player_seek_relative", { delta });
 }
 
 /**

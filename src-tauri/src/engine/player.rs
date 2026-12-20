@@ -8,8 +8,10 @@
 //!   can hold a `'static` borrow without self-referential structs. The handle
 //!   lives for the whole process by design.
 
+use std::ffi::CString;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::ptr;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 
@@ -36,6 +38,17 @@ const OBSERVED: &[(&str, Format)] = &[
     ("media-title", Format::String),
 ];
 
+/// Async seek command replies carry `SEEK_REPLY_BASE + seek_id` so the event
+/// loop can correlate them with playback restarts.
+const SEEK_REPLY_BASE: u64 = 1 << 32;
+
+#[derive(Default)]
+struct EventState {
+    seeking: bool,
+    seek_acked: u64,
+    seek_restarted: u64,
+}
+
 pub struct MpvEngine {
     mpv: &'static Mpv,
     channel: Arc<Mutex<Option<Channel<PlayerEvent>>>>,
@@ -44,6 +57,7 @@ pub struct MpvEngine {
     config: RwLock<EngineConfig>,
     scrub_muted: AtomicBool,
     mute_before_scrub: AtomicBool,
+    next_seek_id: AtomicU64,
 }
 
 impl MpvEngine {
@@ -88,6 +102,7 @@ impl MpvEngine {
             config: RwLock::new(normalized),
             scrub_muted: AtomicBool::new(false),
             mute_before_scrub: AtomicBool::new(false),
+            next_seek_id: AtomicU64::new(1),
         };
 
         engine.install_observers()?;
@@ -112,10 +127,10 @@ impl MpvEngine {
         let handle = thread::Builder::new()
             .name("mpv-events".into())
             .spawn(move || {
-                let mut seeking = false;
+                let mut state = EventState::default();
                 while !stop.load(Ordering::Relaxed) {
                     match mpv.wait_event(0.05) {
-                        Some(Ok(event)) => dispatch(mpv, &channel, event, &mut seeking),
+                        Some(Ok(event)) => dispatch(mpv, &channel, event, &mut state),
                         Some(Err(error)) => {
                             tracing::debug!("mpv event error: {error}");
                         }
@@ -237,30 +252,54 @@ impl MpvEngine {
         Ok(())
     }
 
-    pub fn seek_scrub(&self, target_seconds: f64) -> Result<(), AppError> {
+    /// Sends a fast keyframe preview. The frontend must follow with an exact
+    /// landing before the resting frame is used, captured or stepped from.
+    pub fn seek_scrub(&self, target_seconds: f64) -> Result<u64, AppError> {
         let target = target_seconds.max(0.0);
         self.mute_for_scrub();
-        // Every preview stays exact. Keyframe-only seeks skipped whole GOPs
-        // and jumped the preview far past the pointer; the frontend coalesces
-        // rapid moves instead, so the decoder never builds up a backlog.
-        self.mpv
-            .command("seek", &[&format!("{target:.3}"), "absolute+exact"])?;
-        Ok(())
+        self.seek_async(target, "absolute+keyframes")
     }
 
-    pub fn seek_exact(&self, target_seconds: f64) -> Result<(), AppError> {
+    pub fn seek_exact(&self, target_seconds: f64) -> Result<u64, AppError> {
         let target = target_seconds.max(0.0);
-        self.mpv
-            .command("seek", &[&format!("{target:.3}"), "absolute+exact"])?;
+        let id = self.seek_async(target, "absolute+exact")?;
         self.restore_after_scrub();
-        Ok(())
+        Ok(id)
     }
 
-    pub fn seek_relative(&self, delta_seconds: f64) -> Result<(), AppError> {
-        self.mpv
-            .command("seek", &[&format!("{delta_seconds:.3}"), "relative+exact"])?;
+    pub fn seek_relative(&self, delta_seconds: f64) -> Result<u64, AppError> {
+        let id = self.seek_async(delta_seconds, "relative+exact")?;
         self.restore_after_scrub();
-        Ok(())
+        Ok(id)
+    }
+
+    /// Queues an mpv seek without blocking on the decoder. The command reply
+    /// and the following playback restart let the event loop emit
+    /// `SeekSettled` for the matching id.
+    fn seek_async(&self, value: f64, flags: &str) -> Result<u64, AppError> {
+        let id = self.next_seek_id.fetch_add(1, Ordering::Relaxed);
+        let command =
+            CString::new("seek").map_err(|error| AppError::Internal(error.to_string()))?;
+        let value = CString::new(format!("{value:.3}"))
+            .map_err(|error| AppError::Internal(error.to_string()))?;
+        let flags = CString::new(flags).map_err(|error| AppError::Internal(error.to_string()))?;
+        let mut args = [
+            command.as_ptr(),
+            value.as_ptr(),
+            flags.as_ptr(),
+            ptr::null(),
+        ];
+        let code = unsafe {
+            libmpv2_sys::mpv_command_async(
+                self.mpv.ctx.as_ptr(),
+                SEEK_REPLY_BASE + id,
+                args.as_mut_ptr(),
+            )
+        };
+        if code < 0 {
+            return Err(libmpv2::Error::Raw(code).into());
+        }
+        Ok(id)
     }
 
     pub fn step_frame(&self, forward: bool) -> Result<(), AppError> {
@@ -477,7 +516,7 @@ fn dispatch(
     mpv: &Mpv,
     channel: &Arc<Mutex<Option<Channel<PlayerEvent>>>>,
     event: Event,
-    seeking: &mut bool,
+    state: &mut EventState,
 ) {
     match event {
         Event::PropertyChange { name, .. } => match name {
@@ -505,9 +544,9 @@ fn dispatch(
                 // forward a property change when it adds a transition, so a
                 // stale property event cannot masquerade as the start of a
                 // pre-empting seek.
-                if value != *seeking {
+                if value != state.seeking {
                     emit(channel, PlayerEvent::Seeking(value));
-                    *seeking = value;
+                    state.seeking = value;
                 }
             }
             "track-list/count" => emit(channel, PlayerEvent::Tracks(read_tracks(mpv))),
@@ -524,6 +563,8 @@ fn dispatch(
             _ => {}
         },
         Event::FileLoaded => {
+            state.seek_acked = 0;
+            state.seek_restarted = 0;
             emit(channel, PlayerEvent::Tracks(read_tracks(mpv)));
             if let Some(params) = read_video_params(mpv) {
                 emit(channel, PlayerEvent::VideoParams(Some(params)));
@@ -550,9 +591,26 @@ fn dispatch(
             // up. The discrete event guarantees a "started" signal for every
             // seek, including one that pre-empts an older in-flight seek.
             emit(channel, PlayerEvent::Seeking(true));
-            *seeking = true;
+            state.seeking = true;
+        }
+        Event::CommandReply(userdata) => {
+            if userdata >= SEEK_REPLY_BASE {
+                state.seek_acked = state.seek_acked.max(userdata - SEEK_REPLY_BASE);
+            }
+        }
+        Event::PlaybackRestart => {
+            if state.seek_acked > state.seek_restarted {
+                state.seek_restarted = state.seek_acked;
+                emit(channel, PlayerEvent::SeekSettled(state.seek_restarted));
+            }
+        }
+        Event::StartFile => {
+            state.seek_acked = 0;
+            state.seek_restarted = 0;
         }
         Event::EndFile(reason) => {
+            state.seek_acked = 0;
+            state.seek_restarted = 0;
             tracing::debug!("mpv end-file: {reason:?}");
         }
         Event::Shutdown => {

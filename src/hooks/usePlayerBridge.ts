@@ -2,11 +2,11 @@ import { useEffect, useRef } from "react";
 
 import * as bridge from "@/lib/bridge";
 import {
-  completeSeek,
   describeError,
+  handleSeekSettled,
+  handleTimePos,
   openPath,
   resetSeekScheduler,
-  seekStarted,
 } from "@/lib/playerController";
 import type { PlayerEvent } from "@/lib/types";
 import { playerActions } from "@/stores/playerStore";
@@ -27,7 +27,7 @@ export function usePlayerBridge(): void {
     const handle = (event: PlayerEvent): void => {
       switch (event.event) {
         case "timePos":
-          playerActions.setTimePos(event.data);
+          handleTimePos(event.data);
           break;
         case "duration":
           playerActions.setDuration(event.data);
@@ -50,15 +50,12 @@ export function usePlayerBridge(): void {
           playerActions.setMedia(event.data);
           break;
         case "seeking": {
-          if (event.data) {
-            seekStarted();
-          } else {
-            const latency = completeSeek();
-            if (latency !== null) playerActions.setSeekLatency(latency);
-          }
           playerActions.setSeeking(event.data);
           break;
         }
+        case "seekSettled":
+          handleSeekSettled(event.data);
+          break;
         case "captureComplete": {
           const result = event.data;
           useUiStore.getState().triggerFlash();

@@ -73,11 +73,13 @@ second `ffmpeg -ss`.
   transport dock, docked settings column and toast strip are laid out around
   the video; on Windows the native video surface is a child window above the
   WebView, synced to the viewport, so nothing permanent covers the frame.
-- **Responsive, exact seeking**: dragging the rail coalesces target positions
-  and keeps one exact seek in flight, the first move and discrete jumps start
-  immediately, and releasing pre-empts an outdated preview seek. Backward frame
-  taps on CFR video coalesce into one exact relative seek; forward and VFR
-  steps stay serial, so queued steps are never dropped or approximated.
+- **Responsive, two-tier seeking**: dragging the rail plays fast keyframe
+  previews so the picture follows the pointer, while releasing always lands on
+  the exact frame. Preview seeks may overlap and the first move and discrete
+  jumps start immediately; capture, stepping and playback wait for the exact
+  landing. Backward frame taps on CFR video coalesce into one exact relative
+  seek; forward and VFR steps stay serial, so queued steps are never dropped
+  or approximated.
 - **Source timestamps**: positions come from mpv&rsquo;s `time-pos` (the frame
   PTS), not `frame_index / fps`, so VFR screen recordings and mixed-cadence
   anime stay correct. `{frame}` is documented as the *estimated* frame.
@@ -130,7 +132,7 @@ Open the drawer with **Settings** or `c`. Changes are saved as you make them.
 | **Hardware decoding** | On | `hwdec=auto-safe`. Applies to playback and capture; the decoded frame is identical either way. |
 | **Render path** (Windows) | Auto | Auto prefers Direct3D 11 (`vo=gpu` + `wid`, zero-copy `d3d11va`) and falls back to OpenGL WGL if the surface cannot be attached. Direct3D 11 and OpenGL can be forced for compatibility; the choice applies at the next launch. |
 | **Cache profile** | Auto | Demuxer cache budget. Auto picks Low on ≤8 GB RAM, Balanced on ≤16 GB, Generous above that; explicit profiles set 64/128/256 MiB forward+back cache and 5/10/20 s readahead. |
-| **Seek debounce** | Auto | How long a burst of timeline moves waits before sending the latest exact seek. Instant = 0 ms, Balanced = 40 ms, Smooth = 80 ms; Auto follows the last measured seek latency (12/32/64 ms). |
+| **Seek debounce** | Auto | How long a burst of timeline moves waits before sending the latest keyframe preview; releasing always sends an exact landing. Instant = 0 ms, Balanced = 40 ms, Smooth = 80 ms; Auto follows the last measured seek latency (12/32/64 ms). |
 | **Frame stepping** | Auto | Forward keeps mpv `frame-step` (fast and exact). Backward uses an exact one-frame relative seek on constant-frame-rate video (much faster than `frame-back-step` across long GOPs) and keeps exact `frame-back-step` on VFR. Fast applies the relative seek to VFR too (nearest frame); Accurate always uses mpv's step commands. |
 | **Short seek** | 5 s | Step used by `Shift+←` / `Shift+→`. |
 | **Long seek** | 30 s | Step used by `Ctrl+←` / `Ctrl+→`. |
@@ -277,8 +279,8 @@ and releases it. Ordinary pushes to `main` only run CI.
    Sort by name, modified date, size or duration; toggle single-column and
    two-column layouts; click a tile to switch videos. If the folder is empty,
    the sidebar says so and the current video stays loaded.
-3. **Find the frame**: drag the rail (coalesced exact seeks), use
-   `Shift`/`Ctrl` + arrows for jumps, or step frame by frame with arrows.
+3. **Find the frame**: drag the rail (fast keyframe previews, exact on release),
+   use `Shift`/`Ctrl` + arrows for jumps, or step frame by frame with arrows.
 4. **Capture** with `s` for the clean frame or `S` for the subtitled version.
    A toast shows the filename, the mode badge and **Open folder**.
 5. **Switch tracks** from the subtitle and audio menus; load an external
@@ -311,15 +313,15 @@ Collisions append `_1`, `_2`, … unless overwrite is enabled in the template.
 | Hardware decoding | Settings &rarr; Performance | Uses D3D11VA/VAAPI through mpv. Off is slower but useful when a driver misbehaves. |
 | Render path | Settings &rarr; Performance (Windows) | Auto prefers Direct3D 11 for zero-copy hardware frames and falls back to OpenGL WGL if needed. Forced paths are for troubleshooting; restart the app to apply. |
 | Cache profile | Settings &rarr; Performance | Auto selects Low/Balanced/Generous from installed RAM (64/128/256 MiB cache, 5/10/20 s readahead). Larger budgets keep more of a long GOP in memory for backward steps and seeks. |
-| Seek debounce | Settings &rarr; Performance | Coalesces drag/jump targets before an exact seek is sent. Auto adapts from the last measured seek latency; the landed frame is always the exact target. |
+| Seek debounce | Settings &rarr; Performance | Coalesces drag preview targets; releasing the rail sends an exact landing that capture, stepping and playback wait for. Auto adapts from the last measured seek latency. |
 | Frame stepping | Settings &rarr; Performance | Holding an arrow steps at the decoder's pace without building a backlog. Auto uses a faster exact relative seek for backward steps on CFR and falls back to exact `frame-back-step` on VFR; Fast accepts nearest-frame stepping on VFR, Accurate always uses mpv's frame commands. |
 | Seek intervals | Settings &rarr; Performance | Short/long jump sizes. Larger jumps mean fewer exact decodes per key press. |
 | HDR tone mapping | fixed | `tone-mapping=spline` plus colourspace tagging keeps SDR PNGs from looking washed out. |
 | Folder thumbnails | Sidebar | A short-lived headless libmpv instance probes each video (10% in, 320 px wide JPEG) and caches it in the `thumbnails` folder of the app cache directory. Auto runs one probe at a time on low-end machines and two otherwise; playback and captures are untouched. |
 
-- **Scrubbing** is exact: one seek is in flight at a time and the latest pending
-  position replaces older targets. On a slow 4K HEVC file the preview follows
-  the decoder rather than skipping whole GOPs.
+- **Scrubbing** uses two tiers: keyframe previews follow the pointer because
+  they are several times faster on long GOPs, and the resting frame is always
+  an exact seek that finishes at the released target.
 - **Backward frame stepping** across a long GOP has to decode from the previous
   keyframe; Auto's relative exact seek is several times faster than
   `frame-back-step` on CFR, while the chosen cache profile's back-buffer keeps

@@ -1,34 +1,52 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./bridge", () => ({
-  seekExact: vi.fn(() => Promise.resolve()),
-  seekScrub: vi.fn(() => Promise.resolve()),
-  seekRelative: vi.fn(() => Promise.resolve()),
-  stepFrame: vi.fn(() => Promise.resolve()),
-  setPaused: vi.fn(() => Promise.resolve()),
-  openMedia: vi.fn(() => Promise.resolve()),
+  seekExact: vi.fn(),
+  seekScrub: vi.fn(),
+  seekRelative: vi.fn(),
+  stepFrame: vi.fn(),
+  setPaused: vi.fn(),
+  openMedia: vi.fn(),
+  togglePause: vi.fn(),
+  captureFrame: vi.fn(),
 }));
 
 import * as bridge from "./bridge";
 import {
-  completeSeek,
+  captureFrame,
+  handleSeekSettled,
+  handleTimePos,
   nudge,
   resetFrameSteps,
   resetSeekScheduler,
-  seekStarted,
   seekTo,
+  settleExactSeek,
   stepFrame,
 } from "./playerController";
 import { playerActions, usePlayerStore } from "@/stores/playerStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 
 async function flushMicrotasks(): Promise<void> {
-  for (let index = 0; index < 5; index += 1) await Promise.resolve();
+  for (let index = 0; index < 8; index += 1) await Promise.resolve();
+}
+
+function stubBridge(): void {
+  let nextId = 0;
+  const nextSeek = (): Promise<number> => Promise.resolve(++nextId);
+  vi.mocked(bridge.seekExact).mockImplementation(nextSeek);
+  vi.mocked(bridge.seekScrub).mockImplementation(nextSeek);
+  vi.mocked(bridge.seekRelative).mockImplementation(nextSeek);
+  vi.mocked(bridge.stepFrame).mockResolvedValue(undefined);
+  vi.mocked(bridge.setPaused).mockResolvedValue(undefined);
+  vi.mocked(bridge.openMedia).mockResolvedValue(undefined);
+  vi.mocked(bridge.togglePause).mockResolvedValue(undefined);
+  vi.mocked(bridge.captureFrame).mockResolvedValue({} as never);
 }
 
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
+  stubBridge();
   resetSeekScheduler();
   resetFrameSteps();
   useSettingsStore.getState().updatePlayback({
@@ -57,6 +75,7 @@ beforeEach(() => {
     stepPending: 0,
     error: null,
     loadingPath: null,
+    seekLatencyMs: null,
   });
 });
 
@@ -67,20 +86,28 @@ afterEach(() => {
 });
 
 describe("seek scheduler", () => {
-  it("dispatches discrete nudge shortcuts without waiting for the debounce", () => {
+  it("dispatches discrete nudge shortcuts immediately as exact seeks", () => {
     void nudge("forward", "short");
 
     expect(bridge.seekExact).toHaveBeenCalledTimes(1);
     expect(bridge.seekExact).toHaveBeenCalledWith(55);
   });
 
-  it("supports leading-edge scrub moves but keeps debounced scrubs for non-leading calls", () => {
+  it("uses keyframe previews for drags and coalesces rapid moves", () => {
     void seekTo(60, false, true);
     expect(bridge.seekScrub).toHaveBeenCalledTimes(1);
     expect(bridge.seekScrub).toHaveBeenCalledWith(60);
 
+    // A second move inside the coalescing window waits for the timer.
+    void seekTo(62, false, true);
+    expect(bridge.seekScrub).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(80);
+    expect(bridge.seekScrub).toHaveBeenCalledTimes(2);
+    expect(bridge.seekScrub).toHaveBeenLastCalledWith(62);
+
     resetSeekScheduler();
     vi.clearAllMocks();
+    stubBridge();
 
     void seekTo(70, false);
     expect(bridge.seekScrub).not.toHaveBeenCalled();
@@ -89,54 +116,122 @@ describe("seek scheduler", () => {
     expect(bridge.seekScrub).toHaveBeenCalledWith(70);
   });
 
-  it("pre-empts an already-started seek and ignores its stale completion", () => {
-    void seekTo(20, true, true);
-    expect(bridge.seekExact).toHaveBeenCalledTimes(1);
-    expect(bridge.seekExact).toHaveBeenLastCalledWith(20);
-
-    seekStarted();
-    void seekTo(40, true, true);
-    expect(bridge.seekExact).toHaveBeenCalledTimes(2);
-    expect(bridge.seekExact).toHaveBeenLastCalledWith(40);
-
-    // The superseded seek's completion cannot release the new seek.
-    expect(completeSeek()).toBeNull();
-
-    seekStarted();
-    expect(completeSeek()).not.toBeNull();
-  });
-
-  it("waits for the old seek before pre-empting when the new seek has not started yet", async () => {
-    void seekTo(20, true, true);
-    void seekTo(40, true, true);
-    expect(bridge.seekExact).toHaveBeenCalledTimes(1);
-    expect(bridge.seekExact).toHaveBeenCalledWith(20);
-
-    completeSeek();
+  it("does not make later previews wait for the previous preview to settle", async () => {
+    void seekTo(60, false, true);
     await flushMicrotasks();
 
-    expect(bridge.seekExact).toHaveBeenCalledTimes(2);
-    expect(bridge.seekExact).toHaveBeenLastCalledWith(40);
+    void seekTo(64, false, true);
+    vi.advanceTimersByTime(80);
+
+    expect(bridge.seekScrub).toHaveBeenCalledTimes(2);
+    expect(bridge.seekScrub).toHaveBeenLastCalledWith(64);
   });
 
-  it("pre-empts the new seek with the latest urgent target once its start is acknowledged", () => {
-    void seekTo(20, true, true);
-    seekStarted();
-    void seekTo(40, true, true);
-    expect(bridge.seekExact).toHaveBeenCalledTimes(2);
+  it("sends an exact landing on release and clears queued previews", () => {
+    void seekTo(60, false, true);
+    void seekTo(70, true);
 
-    // The seek to 40 has not started yet, so 50 waits as the pending target.
-    void seekTo(50, true, true);
-    expect(bridge.seekExact).toHaveBeenCalledTimes(2);
+    expect(bridge.seekExact).toHaveBeenCalledTimes(1);
+    expect(bridge.seekExact).toHaveBeenCalledWith(70);
 
-    // mpv acknowledges the start of 40; the latest urgent target pre-empts it.
-    seekStarted();
-    expect(bridge.seekExact).toHaveBeenCalledTimes(3);
-    expect(bridge.seekExact).toHaveBeenLastCalledWith(50);
-    expect(completeSeek()).toBeNull();
+    vi.advanceTimersByTime(80);
+    expect(bridge.seekScrub).toHaveBeenCalledTimes(1);
+  });
 
-    seekStarted();
-    expect(completeSeek()).not.toBeNull();
+  it("pays a deferred exact landing when the scrub burst settles", async () => {
+    void seekTo(60, false, true);
+    await flushMicrotasks();
+
+    vi.advanceTimersByTime(200);
+    await flushMicrotasks();
+
+    expect(bridge.seekExact).toHaveBeenCalledTimes(1);
+    expect(bridge.seekExact).toHaveBeenCalledWith(60);
+  });
+
+  it("settleExactSeek pays a deferred exact landing and waits for its completion", async () => {
+    void seekTo(60, false, true);
+    await flushMicrotasks();
+
+    let resolved = false;
+    const settle = settleExactSeek().then(() => {
+      resolved = true;
+    });
+    await flushMicrotasks();
+
+    expect(bridge.seekExact).toHaveBeenCalledWith(60);
+    expect(resolved).toBe(false);
+
+    handleSeekSettled(1);
+    await flushMicrotasks();
+    expect(resolved).toBe(false);
+
+    handleSeekSettled(2);
+    await settle;
+    expect(resolved).toBe(true);
+  });
+
+  it("waits for an in-flight exact seek before settling", async () => {
+    void seekTo(20, true);
+    await flushMicrotasks();
+
+    let resolved = false;
+    const settle = settleExactSeek().then(() => {
+      resolved = true;
+    });
+    await flushMicrotasks();
+    expect(resolved).toBe(false);
+
+    handleSeekSettled(1);
+    await settle;
+    expect(resolved).toBe(true);
+  });
+
+  it("handles a settlement event that arrives before the seek promise resolves", async () => {
+    let resolveSeek!: (id: number) => void;
+    vi.mocked(bridge.seekExact).mockImplementation(
+      () =>
+        new Promise<number>((resolve) => {
+          resolveSeek = resolve;
+        }),
+    );
+
+    void seekTo(40, true);
+    handleSeekSettled(7);
+    resolveSeek(7);
+    await flushMicrotasks();
+
+    await settleExactSeek();
+    expect(usePlayerStore.getState().seekLatencyMs).not.toBeNull();
+  });
+
+  it("keeps the optimistic target pinned while keyframe previews are pending", async () => {
+    void seekTo(60, false, true);
+    await flushMicrotasks();
+
+    handleTimePos(58);
+    expect(usePlayerStore.getState().timePos).toBe(60);
+
+    handleSeekSettled(1);
+    void seekTo(60, true);
+    await flushMicrotasks();
+    handleTimePos(59.96);
+    expect(usePlayerStore.getState().timePos).toBe(59.96);
+  });
+
+  it("settles a preview before capturing the resting frame", async () => {
+    void seekTo(60, false, true);
+    await flushMicrotasks();
+
+    const capture = captureFrame(false);
+    await flushMicrotasks();
+
+    expect(bridge.seekExact).toHaveBeenCalledWith(60);
+    expect(bridge.captureFrame).not.toHaveBeenCalled();
+
+    handleSeekSettled(2);
+    await capture;
+    expect(bridge.captureFrame).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -148,15 +243,13 @@ describe("frame stepping", () => {
     expect(bridge.seekRelative).toHaveBeenCalledTimes(1);
     expect(bridge.seekRelative).toHaveBeenLastCalledWith(-0.04);
 
-    playerActions.setSeeking(true);
-    playerActions.setSeeking(false);
+    handleSeekSettled(1);
     await flushMicrotasks();
 
     expect(bridge.seekRelative).toHaveBeenCalledTimes(2);
     expect(bridge.seekRelative).toHaveBeenLastCalledWith(-0.16);
 
-    playerActions.setSeeking(true);
-    playerActions.setSeeking(false);
+    handleSeekSettled(2);
     await flushMicrotasks();
 
     await Promise.all(steps);
