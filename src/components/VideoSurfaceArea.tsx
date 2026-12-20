@@ -145,10 +145,12 @@ export default function VideoSurfaceArea() {
     register("video-pointer-move", () => wakeRef.current());
     register("video-click", () => {
       wakeRef.current();
+      window.dispatchEvent(new Event("vsc-video-click"));
       void togglePlayback();
     });
     register("video-double-click", () => {
       wakeRef.current();
+      window.dispatchEvent(new Event("vsc-video-click"));
       void toggleFullscreen().catch(() => undefined);
     });
 
@@ -197,6 +199,7 @@ export default function VideoSurfaceArea() {
   return (
     <div
       ref={stageRef}
+      data-video-stage
       className={cn(
         "relative z-10 min-h-0 min-w-0 flex-1",
         // Without a native surface (demo transport) the stage must paint its

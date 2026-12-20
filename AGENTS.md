@@ -36,14 +36,21 @@ so a whole directory can be browsed without leaving the player.
 6. **Settings are saved automatically.** No "Apply" buttons. Persist through
    `useSettingsPersistence` + `settings-storage.ts`; the store is the source of
    truth at runtime.
-7. **Nothing in the webview covers the native video.** The top bar, folder
+7. **Overlays above the native video must be registered.** The top bar, folder
    sidebar, transport dock, docked settings drawer and toast strip are laid out
    around `VideoSurfaceArea` in normal flow. On Windows the native video is a
    child window above WebView2 and reports its rectangle through
    `set_video_bounds`; `set_video_visible` hides it for loading/empty stages
    and the platform forwards mouse gestures as `video-*` events (`listen` in
-   `VideoSurfaceArea`). Do not add HTML overlays that assume they can paint on
-   top of the video; capture feedback belongs on the chrome/toast strip.
+   `VideoSurfaceArea`). Transient HTML overlays that need to paint above the
+   frame (transport menus, tooltips, timeline hover label) register their
+   visible element with `useVideoOverlay` from `src/lib/video-overlays.ts`.
+   That module sends stage-relative rects to `set_video_overlays`; Windows cuts
+   matching holes out of both native video windows with `SetWindowRgn`. Do not
+   position HTML over the video without registering it, and do not clamp menus
+   into the dock as a workaround; the Linux command is a no-op because the
+   WebView already paints above the GL area. Capture feedback belongs on the
+   chrome/toast strip.
 8. **The folder browser is part of the layout.** `FolderSidebar` sits in normal
    flow to the left of the video, not on top of it. Selecting a folder opens
    the first video by filename (A–Z) when at least one video exists; the chosen
@@ -144,12 +151,13 @@ docs/screenshots/         README screenshots
   pre-empts an already-started preview seek, and stale completions are ignored
   until the new `MPV_EVENT_SEEK` start is observed. A pointer-down without
   movement must not send a scrub seek.
-- Transport chrome must stay inside the transport dock: `Menu` measures its
-  trigger against the nearest `.panel-surface` and positions its fixed panel
-  within that boundary (scrolling when the dock is short), and the timeline
-  hover label sits below the rail. Never anchor a popover or tooltip above the
-  rail: on Windows the native video child covers anything that crosses into
-  the video rectangle.
+- Menus and tooltips may extend over the video, but every visible overlay must
+  be registered with `useVideoOverlay(ref, active)`. `Tip` registers only while
+  hovered/focused, `Menu` while open, and the timeline hover label while
+  visible; the overlay module clips each rect to `[data-video-stage]` and
+  updates the native window region while at least one is active. If you add a
+  new popover or transient overlay, mark the video stage hookup in the same
+  way or it will be hidden behind the Windows video child.
 - Opening or switching a video sets `status: "loading"` with `loadingPath`;
   `VideoSurfaceArea` shows `LoadingStage` (never `EmptyStage`), and the top
   bar, transport dock and its controls render skeleton/busy states. Give any
@@ -314,6 +322,14 @@ Manual smoke test for playback/capture changes:
   `backdrop-filter`; the drawer is a flush `ink` column. Do not reintroduce
   translucent chrome, and keep the engine `vo=gpu` / `hwdec=auto-safe` path
   (the startup log reports `hwdec-current` and `demuxer-max-bytes`) intact.
+  `set_video_overlays` stores active overlay rectangles (stage-relative CSS
+  pixels), scales them by the window scale factor, and applies the same
+  `SetWindowRgn` region to the native host and mpv's output child. Child
+  windows are not clipped by their parent's region, so both must be updated;
+  an empty list restores the full region. With the cut-outs, mouse events over
+  a menu reach WebView2 and the menu items stay clickable. The overlay watcher
+  only runs a `requestAnimationFrame` measurement loop while an overlay is
+  active; keep it that way so idle playback stays untouched.
 - **Linux:** the app builds and its GTK UI runs (verified in WSLg/Xvfb), but
   the `GtkOverlay` + `GtkGLArea` video surface is opt-in via
   `VIDEO_SCREENSHOT_LINUX_OVERLAY=1` and has not worked under software GL;

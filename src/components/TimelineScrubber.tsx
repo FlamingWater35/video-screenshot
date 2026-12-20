@@ -17,6 +17,7 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { cn } from "@/components/ui/primitives";
 import { clamp, formatTimecode, frameAt } from "@/lib/format";
 import { seekTo } from "@/lib/playerController";
+import { useVideoOverlay } from "@/lib/video-overlays";
 import { usePlayerStore } from "@/stores/playerStore";
 
 const TICK_COUNT = 21;
@@ -43,6 +44,8 @@ export default function TimelineScrubber() {
 
   const [preview, setPreview] = useState<number | null>(null);
   const [hover, setHover] = useState<HoverPoint | null>(null);
+  const tipRef = useRef<HTMLDivElement | null>(null);
+  useVideoOverlay(tipRef, Boolean(hover && ready));
 
   readyRef.current = ready;
 
@@ -204,8 +207,9 @@ export default function TimelineScrubber() {
 
       {hover && ready ? (
         <div
+          ref={tipRef}
           aria-hidden
-          className="pointer-events-none absolute top-[calc(100%_+_4px)] z-50 -translate-x-1/2 whitespace-nowrap rounded-md border border-line/80 bg-[#0b0e12] px-2 py-1 leading-none text-text shadow-[0_12px_30px_-14px_rgba(0,0,0,0.9)]"
+          className="pointer-events-none absolute bottom-[calc(100%_+_9px)] z-50 -translate-x-1/2 whitespace-nowrap rounded-md border border-line/80 bg-[#0b0e12] px-2 py-1 leading-none text-text shadow-[0_12px_30px_-14px_rgba(0,0,0,0.9)]"
           style={{ left: `${clamp(hover.ratio * 100, 4, 96)}%` }}
         >
           <span className="timecode text-[0.6875rem]">

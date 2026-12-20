@@ -51,6 +51,7 @@ pub fn run() {
             commands::set_video_bounds,
             commands::set_video_visible,
             commands::set_video_cursor_hidden,
+            commands::set_video_overlays,
             commands::player_set_channel,
             commands::player_open_file,
             commands::player_toggle_pause,

@@ -13,7 +13,7 @@ use tauri::{AppHandle, Manager, State};
 use crate::error::AppError;
 use crate::ipc::{
     CaptureOptions, CaptureResult, EngineConfig, PlayerEvent, RuntimeInfo, VideoEntry,
-    VideoThumbnail,
+    VideoOverlayRect, VideoThumbnail,
 };
 use crate::state::AppState;
 use crate::updater::{UpdateCheck, UpdateDownload, UpdateProgress};
@@ -70,6 +70,11 @@ pub fn set_video_visible(app: AppHandle, visible: bool) -> Result<(), AppError> 
 #[tauri::command]
 pub fn set_video_cursor_hidden(app: AppHandle, hidden: bool) -> Result<(), AppError> {
     crate::platform::set_cursor_hidden(&app, hidden)
+}
+
+#[tauri::command]
+pub fn set_video_overlays(app: AppHandle, rects: Vec<VideoOverlayRect>) -> Result<(), AppError> {
+    crate::platform::set_overlays(&app, rects)
 }
 
 #[tauri::command]

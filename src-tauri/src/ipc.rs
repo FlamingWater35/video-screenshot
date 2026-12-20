@@ -111,6 +111,17 @@ impl From<&crate::error::AppError> for PlayerError {
     }
 }
 
+/// A transient HTML overlay that must show through the native video child.
+/// Coordinates are CSS pixels relative to the video stage's top-left corner.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoOverlayRect {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+}
+
 /// Events streamed to the frontend over `tauri::ipc::Channel`.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "event", content = "data", rename_all = "camelCase")]

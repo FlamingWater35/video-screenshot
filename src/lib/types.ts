@@ -89,6 +89,14 @@ export interface PlayerError {
   message: string;
 }
 
+/** A transient HTML overlay clipped to the video stage, in stage CSS pixels. */
+export interface VideoOverlayRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
 /** Tagged union streamed from Rust over a `tauri::ipc::Channel`. */
 export type PlayerEvent =
   | { event: "timePos"; data: number }

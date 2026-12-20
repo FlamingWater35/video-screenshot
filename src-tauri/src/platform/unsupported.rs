@@ -23,6 +23,13 @@ pub fn set_visible(_app: &tauri::AppHandle, _visible: bool) -> Result<(), AppErr
     Ok(())
 }
 
+pub fn set_overlays(
+    _app: &tauri::AppHandle,
+    _rects: Vec<crate::ipc::VideoOverlayRect>,
+) -> Result<(), AppError> {
+    Ok(())
+}
+
 pub fn set_cursor_hidden(_app: &tauri::AppHandle, _hidden: bool) -> Result<(), AppError> {
     Ok(())
 }

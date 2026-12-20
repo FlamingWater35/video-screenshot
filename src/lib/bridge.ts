@@ -30,6 +30,7 @@ import type {
   UpdateProgress,
   VideoEntry,
   VideoThumbnail,
+  VideoOverlayRect,
 } from "./types";
 import { SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS } from "./types";
 
@@ -249,6 +250,16 @@ export async function setVideoCursorHidden(hidden: boolean): Promise<void> {
   if (isDemo) return;
   guardTauri();
   await invoke("set_video_cursor_hidden", { hidden });
+}
+
+/**
+ * Cuts transient HTML overlays (menus, tooltips) out of the native video
+ * window so they can paint over the frame. Empty clears the cut-outs.
+ */
+export async function setVideoOverlays(rects: VideoOverlayRect[]): Promise<void> {
+  if (isDemo) return;
+  guardTauri();
+  await invoke("set_video_overlays", { rects });
 }
 
 export async function stepFrame(direction: 1 | -1): Promise<void> {

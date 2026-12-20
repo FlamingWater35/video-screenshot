@@ -240,6 +240,15 @@ pub fn set_visible(_app: &AppHandle, _visible: bool) -> Result<(), AppError> {
     Ok(())
 }
 
+/// The GTK GL area already sits below the WebView overlay, so HTML popovers
+/// paint above it without needing cut-outs.
+pub fn set_overlays(
+    _app: &AppHandle,
+    _rects: Vec<crate::ipc::VideoOverlayRect>,
+) -> Result<(), AppError> {
+    Ok(())
+}
+
 pub fn set_cursor_hidden(_app: &AppHandle, _hidden: bool) -> Result<(), AppError> {
     Ok(())
 }

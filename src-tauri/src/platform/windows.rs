@@ -33,6 +33,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WindowEvent};
 
 use crate::engine::MpvEngine;
 use crate::error::AppError;
+use crate::ipc::VideoOverlayRect;
 
 type Hwnd = isize;
 type Hdc = *mut c_void;
@@ -57,6 +58,10 @@ static MPV_HOOK: Mutex<Option<(Hwnd, isize)>> = Mutex::new(None);
 static MAIN_WINDOW: Mutex<Option<WebviewWindow>> = Mutex::new(None);
 static HIDE_CURSOR: AtomicBool = AtomicBool::new(false);
 static LAST_POINTER_MOVE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+/// Transient HTML overlays, in CSS pixels relative to the video stage.
+static OVERLAY_RECTS: Mutex<Vec<VideoOverlayRect>> = Mutex::new(Vec::new());
+/// Window scale factor used to translate overlay CSS pixels to physical pixels.
+static SCALE_FACTOR: Mutex<f64> = Mutex::new(1.0);
 
 #[derive(Default)]
 struct ClickState {
@@ -106,6 +111,8 @@ const WM_APP_RENDER: u32 = 0x8001;
 const HTCLIENT: isize = 1;
 const MA_NOACTIVATE: isize = 3;
 const GWLP_WNDPROC: i32 = -4;
+const RGN_DIFF: i32 = 4;
+const RGN_COPY: i32 = 5;
 
 const PFD_DOUBLEBUFFER: u32 = 0x0000_0001;
 const PFD_DRAW_TO_WINDOW: u32 = 0x0000_0004;
@@ -249,6 +256,7 @@ extern "system" {
     fn IsWindow(hwnd: Hwnd) -> i32;
     fn IsWindowVisible(hwnd: Hwnd) -> i32;
     fn SetWindowLongPtrW(hwnd: Hwnd, index: i32, value: isize) -> isize;
+    fn SetWindowRgn(hwnd: Hwnd, region: isize, redraw: i32) -> i32;
     fn CallWindowProcW(proc: isize, hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize) -> isize;
     fn GetDoubleClickTime() -> u32;
     fn GetSystemMetrics(index: i32) -> i32;
@@ -266,6 +274,9 @@ extern "system" {
     ) -> i32;
     fn SwapBuffers(hdc: Hdc) -> i32;
     fn GetStockObject(index: i32) -> isize;
+    fn CreateRectRgn(left: i32, top: i32, right: i32, bottom: i32) -> isize;
+    fn CombineRgn(dest: isize, source1: isize, source2: isize, mode: i32) -> i32;
+    fn DeleteObject(object: isize) -> i32;
 }
 
 #[link(name = "opengl32")]
@@ -289,6 +300,9 @@ pub fn attach(app: &AppHandle, engine: &MpvEngine) -> Result<(), AppError> {
 
     VISIBLE.store(false, Ordering::SeqCst);
     HIDE_CURSOR.store(false, Ordering::SeqCst);
+    if let Ok(mut scale) = SCALE_FACTOR.lock() {
+        *scale = window.scale_factor().unwrap_or(1.0);
+    }
     if let Ok(mut slot) = MAIN_WINDOW.lock() {
         *slot = Some(window.clone());
     }
@@ -351,6 +365,9 @@ pub fn set_bounds(
     let client_height = rect.bottom - rect.top;
     if client_width > 0 && client_height > 0 {
         let scale = window.scale_factor().unwrap_or(1.0);
+        if let Ok(mut stored) = SCALE_FACTOR.lock() {
+            *stored = scale;
+        }
         let left = (x * scale).round().max(0.0) as i32;
         let top = (y * scale).round().max(0.0) as i32;
         let pixel_width = (width * scale).round().max(0.0) as i32;
@@ -383,6 +400,18 @@ pub fn set_visible(app: &AppHandle, visible: bool) -> Result<(), AppError> {
     let parent = parent_hwnd(&window)?;
     if let Some(surface) = SURFACE.lock().ok().and_then(|slot| *slot) {
         sync_surface(parent, surface);
+    }
+    Ok(())
+}
+
+/// Cuts the active HTML overlays out of the native video window so menus and
+/// tooltips can paint over the frame. Rects are stage-relative CSS pixels.
+pub fn set_overlays(_app: &AppHandle, rects: Vec<VideoOverlayRect>) -> Result<(), AppError> {
+    if let Ok(mut stored) = OVERLAY_RECTS.lock() {
+        *stored = rects;
+    }
+    if let Some(surface) = SURFACE.lock().ok().and_then(|slot| *slot) {
+        sync_region(surface);
     }
     Ok(())
 }
@@ -420,6 +449,9 @@ pub fn teardown() {
     if let Ok(mut hook) = MPV_HOOK.lock() {
         *hook = None;
     }
+    if let Ok(mut overlays) = OVERLAY_RECTS.lock() {
+        overlays.clear();
+    }
     if let Ok(mut window) = MAIN_WINDOW.lock() {
         *window = None;
     }
@@ -427,9 +459,13 @@ pub fn teardown() {
 
 fn install_events(window: &WebviewWindow, parent: Hwnd, surface: Hwnd) {
     window.on_window_event(move |event| match event {
-        WindowEvent::Resized(_)
-        | WindowEvent::Moved(_)
-        | WindowEvent::ScaleFactorChanged { .. } => {
+        WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
+            sync_surface(parent, surface);
+        }
+        WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+            if let Ok(mut stored) = SCALE_FACTOR.lock() {
+                *stored = *scale_factor;
+            }
             sync_surface(parent, surface);
         }
         WindowEvent::Destroyed => teardown(),
@@ -729,6 +765,74 @@ fn sync_surface(parent: Hwnd, surface: Hwnd) {
         // also covers resizes where the size did not change (e.g. DPI move).
         PostMessageW(surface, WM_APP_RENDER, 0, 0);
     }
+    sync_region(surface);
+}
+
+/// Clips the native video window (and mpv's own output child) around the active
+/// HTML overlays. Child windows are not clipped by the parent's region, so both
+/// windows receive the same region. `SetWindowRgn` takes ownership of the
+/// region on success.
+fn sync_region(surface: Hwnd) {
+    let mut rect = Rect::EMPTY;
+    if unsafe { GetClientRect(surface, &mut rect) } == 0 {
+        return;
+    }
+    let width = (rect.right - rect.left).max(0);
+    let height = (rect.bottom - rect.top).max(0);
+    if width == 0 || height == 0 {
+        return;
+    }
+    let scale = SCALE_FACTOR.lock().map(|value| *value).unwrap_or(1.0);
+    let overlays = OVERLAY_RECTS
+        .lock()
+        .map(|rects| rects.clone())
+        .unwrap_or_default();
+    let region = unsafe { CreateRectRgn(0, 0, width, height) };
+    if region == 0 {
+        return;
+    }
+    for overlay in overlays {
+        let left = ((overlay.left * scale).floor() as i32).clamp(0, width);
+        let top = ((overlay.top * scale).floor() as i32).clamp(0, height);
+        let right = ((overlay.right * scale).ceil() as i32).clamp(0, width);
+        let bottom = ((overlay.bottom * scale).ceil() as i32).clamp(0, height);
+        if right <= left || bottom <= top {
+            continue;
+        }
+        let hole = unsafe { CreateRectRgn(left, top, right, bottom) };
+        if hole == 0 {
+            continue;
+        }
+        unsafe {
+            CombineRgn(region, region, hole, RGN_DIFF);
+            DeleteObject(hole);
+        }
+    }
+    let class = wide("mpv");
+    let child = unsafe { FindWindowExW(surface, 0, class.as_ptr(), std::ptr::null()) };
+    let child_region = if child != 0 {
+        let copy = unsafe { CreateRectRgn(0, 0, 0, 0) };
+        if copy != 0 && unsafe { CombineRgn(copy, region, 0, RGN_COPY) } != 0 {
+            Some(copy)
+        } else {
+            if copy != 0 {
+                unsafe { DeleteObject(copy) };
+            }
+            None
+        }
+    } else {
+        None
+    };
+    unsafe {
+        if SetWindowRgn(surface, region, 1) == 0 {
+            DeleteObject(region);
+        }
+        if let Some(child_region) = child_region {
+            if child != 0 && SetWindowRgn(child, child_region, 1) == 0 {
+                DeleteObject(child_region);
+            }
+        }
+    }
 }
 
 /// mpv creates its own output child below the `wid` host on the D3D11 path.
@@ -770,6 +874,8 @@ fn hook_mpv_child(surface: Hwnd) -> bool {
         return false;
     }
     *hook = Some((child, previous));
+    drop(hook);
+    sync_region(surface);
     true
 }
 
