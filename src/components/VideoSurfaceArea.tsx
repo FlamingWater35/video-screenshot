@@ -7,7 +7,13 @@ import EmptyStage from "./EmptyStage";
 import DemoStill from "./DemoStill";
 import LoadingStage from "./LoadingStage";
 import { cn } from "@/components/ui/primitives";
-import { isDemo, setVideoBounds, setVideoCursorHidden, setVideoVisible } from "@/lib/bridge";
+import {
+  isDemo,
+  setVideoBounds,
+  setVideoCursorHidden,
+  setVideoOverlays,
+  setVideoVisible,
+} from "@/lib/bridge";
 import { toggleFullscreen, togglePlayback } from "@/lib/playerController";
 import { usePlayerStore } from "@/stores/playerStore";
 
@@ -129,6 +135,9 @@ export default function VideoSurfaceArea() {
   // surface covers this element and owns the pointer.
   useEffect(() => {
     if (isDemo) return;
+    // Clear cut-outs left by a previous WebView document (dev reload, HMR).
+    // The backend owns the native region; a fresh page starts with none.
+    void setVideoOverlays([]).catch(() => undefined);
     let disposed = false;
     const unlisteners: Array<() => void> = [];
     const register = (name: string, handler: () => void): void => {

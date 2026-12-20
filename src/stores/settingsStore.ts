@@ -3,6 +3,7 @@ import { create } from "zustand";
 import {
   DEFAULT_FOLDER_BROWSER,
   normalizeFolderLayout,
+  normalizeFolderSidebarCollapsed,
   normalizeFolderSort,
 } from "@/lib/folder-browser";
 import { normalizeCombo } from "@/lib/keycombo";
@@ -56,6 +57,7 @@ interface SettingsStore {
   setFormat: (format: OutputFormat) => void;
   setFolderSort: (sort: FolderSort) => void;
   setFolderLayout: (layout: FolderLayout) => void;
+  setFolderSidebarCollapsed: (collapsed: boolean) => void;
   setDrawerOpen: (open: boolean) => void;
   toggleDrawer: () => void;
   setActiveTab: (tab: SettingsTab) => void;
@@ -135,6 +137,7 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
       folderBrowser: {
         sort: normalizeFolderSort(persisted?.folder?.sort),
         layout: normalizeFolderLayout(persisted?.folder?.layout),
+        sidebarCollapsed: normalizeFolderSidebarCollapsed(persisted?.folder?.sidebarCollapsed),
       },
       capturingAction: null,
       keybindError: null,
@@ -147,6 +150,8 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
   setFolderSort: (sort) => set((state) => ({ folderBrowser: { ...state.folderBrowser, sort } })),
   setFolderLayout: (layout) =>
     set((state) => ({ folderBrowser: { ...state.folderBrowser, layout } })),
+  setFolderSidebarCollapsed: (sidebarCollapsed) =>
+    set((state) => ({ folderBrowser: { ...state.folderBrowser, sidebarCollapsed } })),
   setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
   toggleDrawer: () => set((state) => ({ drawerOpen: !state.drawerOpen })),
   setActiveTab: (activeTab) => set({ activeTab }),

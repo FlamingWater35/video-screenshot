@@ -120,6 +120,9 @@ pub struct VideoOverlayRect {
     pub top: f64,
     pub right: f64,
     pub bottom: f64,
+    /// Uniform border radius in CSS pixels; rounded cut-outs keep panel corners clean.
+    #[serde(default)]
+    pub radius: f64,
 }
 
 /// Events streamed to the frontend over `tauri::ipc::Channel`.

@@ -1,4 +1,13 @@
-import { FilePlus, Film, FolderOpen, LayoutGrid, List, LoaderCircle } from "lucide-react";
+import {
+  FilePlus,
+  Film,
+  FolderOpen,
+  LayoutGrid,
+  List,
+  LoaderCircle,
+  PanelLeftClose,
+  PanelLeftOpen,
+} from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 
 import FolderThumbnail from "./FolderThumbnail";
@@ -53,8 +62,10 @@ export default function FolderSidebar() {
   const loading = useFolderStore((state) => state.loading);
   const sort = useSettingsStore((state) => state.folderBrowser.sort);
   const layout = useSettingsStore((state) => state.folderBrowser.layout);
+  const collapsed = useSettingsStore((state) => state.folderBrowser.sidebarCollapsed);
   const setFolderSort = useSettingsStore((state) => state.setFolderSort);
   const setFolderLayout = useSettingsStore((state) => state.setFolderLayout);
+  const setSidebarCollapsed = useSettingsStore((state) => state.setFolderSidebarCollapsed);
   const status = usePlayerStore((state) => state.status);
   const mediaPath = usePlayerStore((state) => state.media?.path ?? null);
   const loadingPath = usePlayerStore((state) => state.loadingPath);
@@ -77,13 +88,28 @@ export default function FolderSidebar() {
     if (!activePath) return;
     const node = scrollRef.current?.querySelector<HTMLElement>('[aria-current="true"]');
     node?.scrollIntoView({ block: "nearest" });
-  }, [activePath, folder, layout]);
+  }, [activePath, folder, layout, collapsed]);
 
   if (!folder) return null;
+
+  if (collapsed) {
+    return (
+      <aside
+        aria-label="Folder sidebar"
+        data-sidebar-collapsed="true"
+        className="relative z-10 flex h-full w-10 shrink-0 flex-col items-center border-r border-line/60 bg-ink pt-3"
+      >
+        <IconButton label="Expand folder sidebar" onClick={() => setSidebarCollapsed(false)}>
+          <PanelLeftOpen size={15} strokeWidth={1.8} aria-hidden="true" />
+        </IconButton>
+      </aside>
+    );
+  }
 
   return (
     <aside
       aria-label="Folder videos"
+      data-sidebar-collapsed="false"
       className="relative z-10 flex h-full w-[320px] shrink-0 flex-col border-r border-line/60 bg-ink"
     >
       <div className="border-b border-line/55 px-3 pb-3 pt-2.5">
@@ -112,6 +138,13 @@ export default function FolderSidebar() {
               onClick={() => void openFolderDialog()}
             >
               <FolderOpen size={14} strokeWidth={1.8} aria-hidden="true" />
+            </IconButton>
+            <IconButton
+              label="Collapse folder sidebar"
+              size="sm"
+              onClick={() => setSidebarCollapsed(true)}
+            >
+              <PanelLeftClose size={14} strokeWidth={1.8} aria-hidden="true" />
             </IconButton>
           </div>
         </div>

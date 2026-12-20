@@ -45,17 +45,18 @@ so a whole directory can be browsed without leaving the player.
    `VideoSurfaceArea`). Transient HTML overlays that need to paint above the
    frame (transport menus, tooltips, timeline hover label) register their
    visible element with `useVideoOverlay` from `src/lib/video-overlays.ts`.
-   That module sends stage-relative rects to `set_video_overlays`; Windows cuts
-   matching holes out of both native video windows with `SetWindowRgn`. Do not
-   position HTML over the video without registering it, and do not clamp menus
-   into the dock as a workaround; the Linux command is a no-op because the
-   WebView already paints above the GL area. Capture feedback belongs on the
-   chrome/toast strip.
+   That module sends stage-relative unclipped rects and each element's border
+   radius to `set_video_overlays`; Windows cuts matching rounded holes out of
+   both native video windows with `SetWindowRgn`. Do not position HTML over the
+   video without registering it, and do not clamp menus into the dock as a
+   workaround; the Linux command is a no-op because the WebView already paints
+   above the GL area. Capture feedback belongs on the chrome/toast strip.
 8. **The folder browser is part of the layout.** `FolderSidebar` sits in normal
    flow to the left of the video, not on top of it. Selecting a folder opens
    the first video by filename (A–Z) when at least one video exists; the chosen
    sort only changes the sidebar order. Sort, layout and thumbnails never
-   change the playback engine or the captured frame.
+   change the playback engine or the captured frame. The sidebar can collapse
+   to a 40 px reopen rail; that preference is persisted with sort and layout.
 9. **Performance is automatic by default, accuracy is not negotiable.**
    Every seek (including scrubbing) is `absolute+exact`; never add
    keyframe-only preview seeks. `engine/performance.rs` owns the auto policies
@@ -154,19 +155,21 @@ docs/screenshots/         README screenshots
 - Menus and tooltips may extend over the video, but every visible overlay must
   be registered with `useVideoOverlay(ref, active)`. `Tip` registers only while
   hovered/focused, `Menu` while open, and the timeline hover label while
-  visible; the overlay module clips each rect to `[data-video-stage]` and
-  updates the native window region while at least one is active. If you add a
-  new popover or transient overlay, mark the video stage hookup in the same
-  way or it will be hidden behind the Windows video child.
+  visible; the overlay module tests `[data-video-stage]` overlap, sends each
+  unclipped rect plus the computed border radius, and updates the native window
+  region while at least one is active. Windows intersects the rounded hole with
+  the surface, so edges clipped by the stage stay square. If you add a new
+  popover or transient overlay, mark the video stage hookup in the same way or
+  it will be hidden behind the Windows video child.
 - Opening or switching a video sets `status: "loading"` with `loadingPath`;
   `VideoSurfaceArea` shows `LoadingStage` (never `EmptyStage`), and the top
   bar, transport dock and its controls render skeleton/busy states. Give any
   new control a loading state rather than only a disabled state.
 - Icons come from `lucide-react`; the icon set is intentionally small.
 - Folder state lives in `stores/folderStore.ts`; the sidebar reads
-  `settingsStore.folderBrowser` for the persisted sort and layout. Duration
-  sorting probes thumbnails for every entry, while the default sorts request
-  thumbnails lazily as tiles enter view.
+  `settingsStore.folderBrowser` for the persisted sort, layout and collapsed
+  state. Duration sorting probes thumbnails for every entry, while the default
+  sorts request thumbnails lazily as tiles enter view.
 
 ### Rust
 
@@ -194,8 +197,11 @@ docs/screenshots/         README screenshots
   thumbnails: it would interrupt playback and the paused capture frame.
 - The frontend queue runs at most the runtime's `thumbnailConcurrency` probes
   at once (one on low-end machines, otherwise two). Keep thumbnail data URLs
-  out of persisted settings; only `folderBrowser.sort` and
-  `folderBrowser.layout` are saved.
+  out of persisted settings; only `folderBrowser.sort`,
+  `folderBrowser.layout` and `folderBrowser.sidebarCollapsed` are saved.
+- `FolderSidebar` keeps its header collapse button while expanded and renders a
+  slim 40 px rail with the expand button while collapsed. Both use the normal
+  flex flow, so the video stage resizes through the existing bounds observer.
 - `FolderThumbnail` requests on visibility via `IntersectionObserver`.
   `FolderSidebar` requests all entries only for duration sorts.
 
@@ -293,7 +299,8 @@ Manual smoke test for playback/capture changes:
    left sidebar shows thumbnails and durations, sorting and the one/two-column
    toggle reorder the list, and clicking a tile switches the video. Choose an
    empty folder and confirm the video stays open with an empty-folder message.
-   Switch sort/layout, restart the app and confirm the preferences persist.
+   Switch sort/layout, collapse and re-expand the sidebar, restart the app and
+   confirm the preferences persist.
 
 ## Platform notes
 
@@ -306,8 +313,9 @@ Manual smoke test for playback/capture changes:
   `set_video_visible` hides the surface while an HTML loading/empty stage
   owns the viewport; `player_open_file` also hides it before starting a new
   load. D3D11 mpv creates its own child output window, so
-  `platform/windows.rs` subclasses it to receive clicks/double-clicks/pointer
-  moves and forward them as Tauri `video-*` events; the cursor idle state uses
+  `platform/windows.rs` subclasses it—and re-enables it, because mpv creates
+  the D3D11 child disabled—to receive clicks/double-clicks/pointer moves and
+  forward them as Tauri `video-*` events; the cursor idle state uses
   `set_video_cursor_hidden`. Never position it by JS polling.
   **Auto prefers D3D11:** a `vo=gpu` + `wid` STATIC-window path
   (`gpu-api=d3d11`, `screenshot-sw=yes`); if the surface handle cannot be
@@ -322,14 +330,16 @@ Manual smoke test for playback/capture changes:
   `backdrop-filter`; the drawer is a flush `ink` column. Do not reintroduce
   translucent chrome, and keep the engine `vo=gpu` / `hwdec=auto-safe` path
   (the startup log reports `hwdec-current` and `demuxer-max-bytes`) intact.
-  `set_video_overlays` stores active overlay rectangles (stage-relative CSS
-  pixels), scales them by the window scale factor, and applies the same
-  `SetWindowRgn` region to the native host and mpv's output child. Child
-  windows are not clipped by their parent's region, so both must be updated;
-  an empty list restores the full region. With the cut-outs, mouse events over
-  a menu reach WebView2 and the menu items stay clickable. The overlay watcher
-  only runs a `requestAnimationFrame` measurement loop while an overlay is
-  active; keep it that way so idle playback stays untouched.
+  `set_video_overlays` stores active overlay rectangles and border radii
+  (stage-relative CSS pixels), scales them by the window scale factor, and
+  applies the same `SetWindowRgn` region to the native host and mpv's output
+  child. Rounded holes use `CreateRoundRectRgn`; unclipped rects keep corners
+  square where the stage clips them. Child windows are not clipped by their
+  parent's region, so both must be updated; an empty list restores the full
+  region. With the cut-outs, mouse events over a menu reach WebView2 and the
+  menu items stay clickable. The overlay watcher only runs a
+  `requestAnimationFrame` measurement loop while an overlay is active; keep it
+  that way so idle playback stays untouched.
 - **Linux:** the app builds and its GTK UI runs (verified in WSLg/Xvfb), but
   the `GtkOverlay` + `GtkGLArea` video surface is opt-in via
   `VIDEO_SCREENSHOT_LINUX_OVERLAY=1` and has not worked under software GL;

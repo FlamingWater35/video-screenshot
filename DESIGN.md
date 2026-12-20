@@ -70,10 +70,10 @@ Consequences that the UI must respect:
   toast strip above the transport dock, capture flash on the window frame).
   Transient HTML overlays that need to paint above the frame (menus, tooltips,
   the timeline hover label) register with `useVideoOverlay`; the frontend sends
-  their stage-relative rectangles to `set_video_overlays`, and Windows cuts
-  matching holes out of both native video windows with `SetWindowRgn` so the
-  WebView pixels and pointer hit-testing show through. Unregistered HTML over
-  the viewport stays hidden behind the video child,
+  their stage-relative rectangles and border radii to `set_video_overlays`, and
+  Windows cuts matching rounded holes out of both native video windows with
+  `SetWindowRgn` so the WebView pixels and pointer hit-testing show through.
+  Unregistered HTML over the viewport stays hidden behind the video child,
 - resizes of the window itself are handled synchronously from Rust
   `Resized`/`ScaleFactorChanged` events using stored physical margins; the
   `ResizeObserver` + `set_video_bounds` round-trip is only needed when the
@@ -127,12 +127,15 @@ HEVC + ASS file.
 
 Overlay cut-outs are applied to the native `STATIC` host and to mpv's `mpv`
 output child, because child windows are not clipped by their parent's region.
-The frontend measures only visible overlay elements, clips them to
-`[data-video-stage]`, and sends CSS-pixel rectangles scaled by the window
-factor; while at least one overlay is active, a `requestAnimationFrame` loop
-keeps the region in sync, and an empty list restores the full surface. This
-lets menus extend upward over the video with their natural full height and
-keeps the menu items clickable through the hole.
+The frontend measures only visible overlay elements, checks them against
+`[data-video-stage]`, and sends the unclipped rectangles plus their computed
+border radii in CSS pixels scaled by the window factor. Windows creates each
+hole with `CreateRoundRectRgn` and intersects it with the surface using
+`CombineRgn`; panel corners stay rounded over the video while an edge clipped
+by the stage remains square. While at least one overlay is active, a
+`requestAnimationFrame` loop keeps the region in sync, and an empty list
+restores the full surface. This lets menus extend upward over the video with
+their natural full height and keeps the menu items clickable through the hole.
 
 ### Linux
 
@@ -219,7 +222,9 @@ React (Zustand) ⇄ invoke() ⇄ Tauri commands ⇄ Arc<MpvEngine> ⇄ libmpv
   spanning 0.25×–8× (validated to 0.1–8 in Rust). Its 20 detents are 0.25, 0.5,
   0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5 and
   8; the shared list lives in `src/lib/playback-speed.ts`. The store updates
-  optimistically while dragging so the thumb follows the pointer.
+  optimistically while dragging so the thumb follows the pointer. A compact
+  **Reset** button beside the readout returns directly to 1× (disabled when
+  already at 1×).
 - **Dock alignment:** the lower transport row is a
   `1fr auto 1fr` grid, so `PlaybackControls` (and the play button at its centre)
   is always centred in the dock regardless of how wide the timecode or the
@@ -285,13 +290,14 @@ App
 ├─ useHotkeys (keybind dispatcher, input guard)
 └─ AppShell
    ├─ TopBar (file, folder, metadata, settings/fullscreen)
-   ├─ FolderSidebar (when a folder is open; sort + layout controls)
+   ├─ FolderSidebar (when a folder is open; sort/layout controls, collapse button)
+   │  └─ collapsed rail (40 px, expand button; persisted preference)
    │  └─ FolderThumbnail (lazy, cached JPEG data URL)
    ├─ VideoSurfaceArea (+ EmptyStage / LoadingStage)
    ├─ TransportBar
    │  ├─ TimelineScrubber (pointer capture, coalesced exact seeks, hover time)
    │  ├─ PlaybackControls
-   │  ├─ SpeedMenu (snap-point slider popover)
+   │  ├─ SpeedMenu (snap-point slider popover + Reset to 1×)
    │  ├─ TrackControls (subs/audio)
    │  └─ CaptureButtons (raw / with subs)
    ├─ CaptureFlash
@@ -311,7 +317,11 @@ thumbnails.
 The sidebar is an ordinary flex sibling of `VideoSurfaceArea`, so it shrinks
 the video area instead of covering it. On Windows that changes the element
 rectangle, the existing `ResizeObserver` calls `set_video_bounds`, and the
-native child surface moves with the viewport.
+native child surface moves with the viewport. The header collapse button hides
+the 320 px sidebar into a 40 px rail with an **Expand folder sidebar** button;
+collapsing or expanding calls the same `ResizeObserver` path, so the video
+surface widens or narrows immediately. The collapsed state is saved under
+`settingsStore.folderBrowser.sidebarCollapsed`.
 
 - **Listing.** `list_folder_videos(folder)` in `src-tauri/src/folder.rs` accepts
   only directories, reads immediate child files (no recursion), filters by the
@@ -329,8 +339,8 @@ native child surface moves with the viewport.
   (largest/smallest) and `duration` (longest/shortest) are available. Entries
   with an unknown duration sort after known ones. Layout toggles between a
   single column of horizontal rows and a two-column thumbnail grid. Both
-  preferences are saved under `settingsStore.folderBrowser` /
-  `PersistedSettings.folder`.
+  preferences, plus the collapsed state, are saved under
+  `settingsStore.folderBrowser` / `PersistedSettings.folder`.
 - **Thumbnails.** A separate short-lived headless libmpv instance (never the
   playback engine) loads the file paused, seeks to min(10% of duration, 30 s),
   applies `vf=scale=320:-2`, and writes a JPEG (`screenshot-sw=yes`, quality
@@ -465,6 +475,9 @@ Folder browsing was checked live on Windows with real libmpv: selecting a
 folder opens the first video by filename, the sidebar shows cached thumbnails
 and probed durations, sorting and the layout toggle work, clicking switches the
 video, empty and invalid folders behave, and sort/layout survive a reload.
+Collapsing the sidebar reduces it from 320 px to the 40 px rail and widens the
+stage from 1,223 px to 1,503 px, with the native host following through
+`set_video_bounds`; the collapsed state survives a WebView reload.
 The loading state was checked live in WebView2 with a startup file: the first
 paint is `LoadingStage` (no greeting), the trace records loading from 38 ms to
 171 ms with nine skeletons, a loading timeline, `aria-busy` on the transport
@@ -494,7 +507,13 @@ both return to a simple full region. The subtitle menu opens at its natural
 146 px height (706–855 px, no scrolling) and is visible and crisp above the
 frame in the composite capture. The timeline hover label reports 783–809 px
 against a stage ending at 801, and registers/clears through the same overlay
-watcher. Unit tests, typecheck, production build, Prettier and Rust checks all
+watcher. After rounded cut-outs were added, the speed panel (12 px radius) and
+timeline tooltip (6 px radius) were re-probed: a point just inside each panel's
+top-left corner remains in the video region on both windows (corner preserved),
+the panel centre is cut out, and a point at the stage-clipped bottom edge stays
+cut out. A native click through the speed menu's Reset button changed speed from
+2× to 1×. The speed Reset button and 1× disabled state were verified in the
+live UI. Unit tests, typecheck, production build, Prettier and Rust checks all
 pass.
 
 Not verifiable in this environment, tracked explicitly:

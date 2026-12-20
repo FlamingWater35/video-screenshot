@@ -3,6 +3,7 @@ import type { FolderBrowserSettings, FolderLayout, FolderSort, VideoEntry } from
 export const DEFAULT_FOLDER_BROWSER: FolderBrowserSettings = {
   sort: "name-asc",
   layout: "single",
+  sidebarCollapsed: false,
 };
 
 export const FOLDER_SORT_OPTIONS: Array<{ value: FolderSort; label: string }> = [
@@ -31,6 +32,10 @@ export function normalizeFolderSort(value: unknown): FolderSort {
 
 export function normalizeFolderLayout(value: unknown): FolderLayout {
   return value === "single" || value === "double" ? value : DEFAULT_FOLDER_BROWSER.layout;
+}
+
+export function normalizeFolderSidebarCollapsed(value: unknown): boolean {
+  return value === true;
 }
 
 function compareNames(left: VideoEntry, right: VideoEntry): number {

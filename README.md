@@ -84,14 +84,16 @@ second `ffmpeg -ss`.
 - **HDR-aware output**: HDR10/HLG sources are tone-mapped for SDR
   (`tone-mapping=spline`), and PNG/JPEG output tags the colorspace when enabled.
 - **A usable workbench**: drag and drop, subtitle/audio track pickers, external
-  subtitle loading, variable speed, collapsible settings, remappable shortcuts
-  and toast feedback with a one-click **Show in folder**.
+  subtitle loading, variable speed with a one-click reset, collapsible
+  settings, remappable shortcuts and toast feedback with a one-click **Show in
+  folder**.
 - **Folder browser**: open a folder and the app starts on its first video by
   filename, with a left sidebar of every video in that folder. Thumbnails and
   durations are generated in the background and cached; sort by name, modified
   date, size or duration, switch between a single-column rail and a two-column
-  grid, and click any tile to play it. Opening another video or folder stays
-  one click away in the top bar and sidebar.
+  grid, collapse the sidebar to a slim reopen rail, and click any tile to play
+  it. Opening another video or folder stays one click away in the top bar and
+  sidebar.
 - **Saved settings**: output, playback and keybinds persist automatically
   through the Tauri store; there is no Apply button.
 - **Keeps itself current**: installed Windows builds and Linux AppImages check
@@ -136,6 +138,7 @@ Open the drawer with **Settings** or `c`. Changes are saved as you make them.
 | **Updates** | Settings &rarr; Updates | Installed Windows builds and Linux AppImages download, verify and install the latest release in place. Portable builds, `.deb` and portable tarballs open the release page. |
 | **Folder sidebar sort** | Name · A to Z | Sidebar control: name, modified date, size or duration, ascending or descending. Duration uses values probed for the thumbnails. |
 | **Folder sidebar layout** | Single column | Sidebar control: one column of horizontal rows or a two-column thumbnail grid. Sort and layout persist across restarts. |
+| **Folder sidebar collapsed** | Off | Sidebar header button hides the list into a 40 px rail; the rail button expands it again. The state persists across restarts. |
 | **Keybinds** | See below | Any action can be remapped; conflicts are flagged before they are saved. `s` and `S` are distinct bindings and are never case-folded. |
 
 </details>

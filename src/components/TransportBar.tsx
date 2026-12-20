@@ -11,7 +11,7 @@
  * listens to coarse state so playback does not re-render it 60 times a second.
  */
 
-import { Gauge } from "lucide-react";
+import { Gauge, RotateCcw } from "lucide-react";
 
 import PlaybackControls from "./PlaybackControls";
 import TimelineScrubber from "./TimelineScrubber";
@@ -141,8 +141,26 @@ function SpeedMenu({ disabled, loading }: { disabled: boolean; loading: boolean 
             <span className="text-[0.625rem] font-medium uppercase tracking-[0.14em] text-faint">
               Speed
             </span>
-            <span className="timecode text-[0.9375rem] leading-none text-text">
-              {speedLabel(speed)}
+            <span className="flex items-center gap-2">
+              <span className="timecode text-[0.9375rem] leading-none text-text">
+                {speedLabel(speed)}
+              </span>
+              <button
+                type="button"
+                aria-label="Reset playback speed to 1×"
+                title="Reset to 1×"
+                disabled={speed === 1}
+                onClick={() => void changeSpeed(1)}
+                className={cn(
+                  "inline-flex h-6 items-center gap-1 rounded-md border px-1.5 text-[0.5625rem] font-medium uppercase tracking-[0.1em] transition-colors",
+                  speed === 1
+                    ? "cursor-default border-line/40 text-faint/50"
+                    : "border-line/70 bg-white/[0.03] text-muted hover:border-amber/45 hover:bg-amber/[0.08] hover:text-text",
+                )}
+              >
+                <RotateCcw size={11} strokeWidth={2} aria-hidden="true" />
+                Reset
+              </button>
             </span>
           </div>
 

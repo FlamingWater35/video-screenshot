@@ -6,6 +6,7 @@ import {
   firstVideoByName,
   folderDisplayName,
   normalizeFolderLayout,
+  normalizeFolderSidebarCollapsed,
   normalizeFolderSort,
   pathsEqual,
   sortVideoEntries,
@@ -39,7 +40,11 @@ function names(list: VideoEntry[]): string[] {
 
 describe("folder browser sorting and layout", () => {
   it("offers name, modified, size and duration sorts", () => {
-    expect(DEFAULT_FOLDER_BROWSER).toEqual({ sort: "name-asc", layout: "single" });
+    expect(DEFAULT_FOLDER_BROWSER).toEqual({
+      sort: "name-asc",
+      layout: "single",
+      sidebarCollapsed: false,
+    });
     expect(FOLDER_SORT_OPTIONS.map((option) => option.value)).toEqual([
       "name-asc",
       "name-desc",
@@ -59,6 +64,9 @@ describe("folder browser sorting and layout", () => {
     expect(normalizeFolderLayout("double")).toBe("double");
     expect(normalizeFolderLayout("triple")).toBe("single");
     expect(normalizeFolderLayout(null)).toBe("single");
+    expect(normalizeFolderSidebarCollapsed(true)).toBe(true);
+    expect(normalizeFolderSidebarCollapsed("true")).toBe(false);
+    expect(normalizeFolderSidebarCollapsed(null)).toBe(false);
   });
 
   it("sorts names alphabetically by default, including natural numbers", () => {

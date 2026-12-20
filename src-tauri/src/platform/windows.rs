@@ -255,6 +255,7 @@ extern "system" {
     fn FindWindowExW(parent: Hwnd, after: Hwnd, class_name: *const u16, title: *const u16) -> Hwnd;
     fn IsWindow(hwnd: Hwnd) -> i32;
     fn IsWindowVisible(hwnd: Hwnd) -> i32;
+    fn EnableWindow(hwnd: Hwnd, enable: i32) -> i32;
     fn SetWindowLongPtrW(hwnd: Hwnd, index: i32, value: isize) -> isize;
     fn SetWindowRgn(hwnd: Hwnd, region: isize, redraw: i32) -> i32;
     fn CallWindowProcW(proc: isize, hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize) -> isize;
@@ -275,6 +276,14 @@ extern "system" {
     fn SwapBuffers(hdc: Hdc) -> i32;
     fn GetStockObject(index: i32) -> isize;
     fn CreateRectRgn(left: i32, top: i32, right: i32, bottom: i32) -> isize;
+    fn CreateRoundRectRgn(
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+        width_ellipse: i32,
+        height_ellipse: i32,
+    ) -> isize;
     fn CombineRgn(dest: isize, source1: isize, source2: isize, mode: i32) -> i32;
     fn DeleteObject(object: isize) -> i32;
 }
@@ -405,7 +414,8 @@ pub fn set_visible(app: &AppHandle, visible: bool) -> Result<(), AppError> {
 }
 
 /// Cuts the active HTML overlays out of the native video window so menus and
-/// tooltips can paint over the frame. Rects are stage-relative CSS pixels.
+/// tooltips can paint over the frame. Rects and corner radii are stage-relative
+/// CSS pixels; unclipped rects keep corners square where the stage clips them.
 pub fn set_overlays(_app: &AppHandle, rects: Vec<VideoOverlayRect>) -> Result<(), AppError> {
     if let Ok(mut stored) = OVERLAY_RECTS.lock() {
         *stored = rects;
@@ -792,14 +802,27 @@ fn sync_region(surface: Hwnd) {
         return;
     }
     for overlay in overlays {
-        let left = ((overlay.left * scale).floor() as i32).clamp(0, width);
-        let top = ((overlay.top * scale).floor() as i32).clamp(0, height);
-        let right = ((overlay.right * scale).ceil() as i32).clamp(0, width);
-        let bottom = ((overlay.bottom * scale).ceil() as i32).clamp(0, height);
-        if right <= left || bottom <= top {
+        let left = (overlay.left * scale).floor() as i32;
+        let top = (overlay.top * scale).floor() as i32;
+        let right = (overlay.right * scale).ceil() as i32;
+        let bottom = (overlay.bottom * scale).ceil() as i32;
+        if right <= 0
+            || bottom <= 0
+            || left >= width
+            || top >= height
+            || right <= left
+            || bottom <= top
+        {
             continue;
         }
-        let hole = unsafe { CreateRectRgn(left, top, right, bottom) };
+        let diameter = ((overlay.radius * scale).round().max(0.0) as i32 * 2)
+            .min(right - left)
+            .min(bottom - top);
+        let hole = if diameter > 0 {
+            unsafe { CreateRoundRectRgn(left, top, right, bottom, diameter, diameter) }
+        } else {
+            unsafe { CreateRectRgn(left, top, right, bottom) }
+        };
         if hole == 0 {
             continue;
         }
@@ -858,6 +881,12 @@ fn hook_mpv_child(surface: Hwnd) -> bool {
     let child = unsafe { FindWindowExW(surface, 0, class.as_ptr(), std::ptr::null()) };
     if child == 0 {
         return false;
+    }
+    // mpv creates its D3D11 output child disabled, so hit testing falls through
+    // to the parent STATIC host (which ignores mouse input). Enable it so the
+    // subclassed output window receives clicks and forwards them to the UI.
+    unsafe {
+        EnableWindow(child, 1);
     }
     let Ok(mut hook) = MPV_HOOK.lock() else {
         return false;

@@ -4,9 +4,11 @@
  * that paints over it has to be cut out of that window's region.
  *
  * Active overlays are measured every animation frame only while at least one
- * is mounted/visible; each rectangle is clipped to the video stage and sent to
- * Rust in stage-relative CSS pixels. When the last overlay closes, an empty
- * list restores the full surface.
+ * is mounted/visible; each element's unclipped rectangle and corner radius are
+ * sent to Rust in stage-relative CSS pixels. Windows intersects those rounded
+ * holes with the video surface, so corners stay rounded over the frame while
+ * edges clipped by the stage remain square. When the last overlay closes, an
+ * empty list restores the full surface.
  */
 
 import { useEffect } from "react";
@@ -29,17 +31,29 @@ function measureOverlays(): VideoOverlayRect[] {
     if (!element.isConnected) continue;
     const rect = element.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) continue;
-    const left = Math.max(rect.left, stageRect.left);
-    const top = Math.max(rect.top, stageRect.top);
-    const right = Math.min(rect.right, stageRect.right);
-    const bottom = Math.min(rect.bottom, stageRect.bottom);
-    if (right <= left || bottom <= top) continue;
+    if (
+      rect.right <= stageRect.left ||
+      rect.left >= stageRect.right ||
+      rect.bottom <= stageRect.top ||
+      rect.top >= stageRect.bottom
+    ) {
+      continue;
+    }
+    const style = window.getComputedStyle(element);
+    const parseRadius = (value: string): number => Number.parseFloat(value) || 0;
+    const radius = Math.max(
+      parseRadius(style.borderTopLeftRadius),
+      parseRadius(style.borderTopRightRadius),
+      parseRadius(style.borderBottomRightRadius),
+      parseRadius(style.borderBottomLeftRadius),
+    );
     const round = (value: number): number => Math.round(value * 2) / 2;
     rects.push({
-      left: round(left - stageRect.left),
-      top: round(top - stageRect.top),
-      right: round(right - stageRect.left),
-      bottom: round(bottom - stageRect.top),
+      left: round(rect.left - stageRect.left),
+      top: round(rect.top - stageRect.top),
+      right: round(rect.right - stageRect.left),
+      bottom: round(rect.bottom - stageRect.top),
+      radius: round(Math.min(radius, rect.width / 2, rect.height / 2)),
     });
   }
   return rects;

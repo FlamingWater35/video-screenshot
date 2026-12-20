@@ -68,6 +68,8 @@ export type FolderLayout = "single" | "double";
 export interface FolderBrowserSettings {
   sort: FolderSort;
   layout: FolderLayout;
+  /** Whether the left folder sidebar is collapsed to its slim reopen rail. */
+  sidebarCollapsed: boolean;
 }
 
 export type CaptureMode = "raw" | "subs";
@@ -95,6 +97,8 @@ export interface VideoOverlayRect {
   top: number;
   right: number;
   bottom: number;
+  /** Uniform border radius in CSS pixels, used to keep native cut-outs rounded. */
+  radius: number;
 }
 
 /** Tagged union streamed from Rust over a `tauri::ipc::Channel`. */
