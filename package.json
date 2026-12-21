@@ -1,7 +1,7 @@
 {
   "name": "video-screenshot",
   "private": true,
-  "version": "1.5.3",
+  "version": "1.5.4",
   "type": "module",
   "description": "Frame-accurate video screenshot tool built with Tauri, libmpv and React.",
   "license": "MIT",
