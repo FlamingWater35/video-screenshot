@@ -12,6 +12,7 @@ import {
 import { isDemo, pickDirectory } from "@/lib/bridge";
 import { frameAt, previewTemplate } from "@/lib/format";
 import { DEFAULT_TEMPLATE } from "@/lib/types";
+import type { OutputFormat } from "@/lib/types";
 import { usePlayerStore } from "@/stores/playerStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 
@@ -52,6 +53,7 @@ export default function OutputTab() {
   const updateOutput = useSettingsStore((state) => state.updateOutput);
   const setFormat = useSettingsStore((state) => state.setFormat);
   const demoMode = useSettingsStore((state) => state.demoMode);
+  const webpSupported = useSettingsStore((state) => state.runtime?.webpSupported ?? false);
   const timePos = usePlayerStore((state) => state.timePos);
   const fps = usePlayerStore((state) => state.video?.fps ?? null);
   const media = usePlayerStore((state) => state.media);
@@ -60,7 +62,7 @@ export default function OutputTab() {
   const templateRef = useRef<HTMLInputElement>(null);
 
   const seconds = timePos > 0 ? timePos : SAMPLE_SECONDS;
-  const ext = output.format === "png" ? "png" : "jpg";
+  const ext = output.format;
   const videoName = media
     ? media.filename.replace(/\.[^.]+$/, "").replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_")
     : SAMPLE_VIDEO;
@@ -73,6 +75,12 @@ export default function OutputTab() {
   });
   const missingExt = !output.template.includes("{ext}");
   const isPng = output.format === "png";
+  const isWebp = output.format === "webp";
+  const formatOptions: Array<{ value: OutputFormat; label: string }> = [
+    { value: "png", label: "PNG" },
+    { value: "jpg", label: "JPEG" },
+  ];
+  if (webpSupported) formatOptions.push({ value: "webp", label: "WebP" });
 
   const handleBrowse = async (): Promise<void> => {
     setBrowsing(true);
@@ -107,19 +115,14 @@ export default function OutputTab() {
       <section className="space-y-3">
         <SectionHeading>Format</SectionHeading>
 
-        <SegmentedControl
-          value={output.format}
-          options={[
-            { value: "png", label: "PNG" },
-            { value: "jpg", label: "JPEG" },
-          ]}
-          onChange={setFormat}
-        />
+        <SegmentedControl value={output.format} options={formatOptions} onChange={setFormat} />
 
         <p className="text-[0.625rem] leading-relaxed text-muted">
           {isPng
             ? "Lossless and pixel-exact. Compression trades encode time for file size."
-            : "Lossy but small. Above 90 the frame stays visually intact; lower values smooth fine grain."}
+            : isWebp
+              ? "Lossy and smaller than JPEG. Quality 90 keeps fine detail; lower values soften grain."
+              : "Lossy but small. Above 90 the frame stays visually intact; lower values smooth fine grain."}
         </p>
 
         {isPng ? (
@@ -153,13 +156,15 @@ export default function OutputTab() {
               <span className="text-[0.625rem] text-faint">1–100</span>
             </div>
             <Slider
-              value={output.jpegQuality}
+              value={isWebp ? output.webpQuality : output.jpegQuality}
               min={1}
               max={100}
               step={1}
               className={SLIDER_TONE}
-              aria-label="JPEG quality"
-              onChange={(value) => updateOutput({ jpegQuality: value })}
+              aria-label={isWebp ? "WebP quality" : "JPEG quality"}
+              onChange={(value) =>
+                updateOutput(isWebp ? { webpQuality: value } : { jpegQuality: value })
+              }
             />
             <div className="flex justify-between text-[0.5625rem] text-faint">
               <span>1 Lowest</span>
@@ -249,7 +254,7 @@ export default function OutputTab() {
           <div className="flex items-baseline justify-between gap-2">
             <SectionTitle>Preview</SectionTitle>
             <span className="font-mono text-[0.5625rem] uppercase tracking-[0.14em] text-faint">
-              {isPng ? "png" : "jpg"}
+              {ext}
             </span>
           </div>
           <p className="mt-1 truncate font-mono text-[0.75rem] text-text" title={rendered}>

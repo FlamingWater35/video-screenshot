@@ -21,7 +21,7 @@ so a whole directory can be browsed without leaving the player.
    `screenshot-to-file` always sees the native frame. Do not reintroduce
    preview scaling/FBOs: that setting was intentionally removed.
 2. **Atomic writes.** Capture to a temporary file in the destination directory,
-   verify it is complete, then rename. Never leave a partial PNG behind.
+   verify it is complete, then rename. Never leave a partial image behind.
 3. **The IPC contract is shared.** `src/lib/types.ts`, `src-tauri/src/ipc.rs`,
    `src/lib/bridge.ts` and `src-tauri/src/commands.rs` must agree on names
    (`camelCase` on the wire) and shapes. Add a `PlayerEvent` variant in one
@@ -197,6 +197,15 @@ docs/screenshots/         README screenshots
   needs a turbofish (`render::<()>`).
 - Capture invariants live in `engine/capture.rs`; keep filename rules in
   `capture-naming` so they stay unit-testable.
+- Capture format is explicit: set `screenshot-format` plus the matching
+  `screenshot-png-compression` / `screenshot-jpeg-quality` /
+  `screenshot-webp-quality` before every screenshot. Keep the real extension on
+  the temporary file (`.tmp_<uuid>.<ext>`) because mpv picks the encoder from
+  it, and verify the produced file's magic bytes before the atomic rename.
+  WebP capability is probed once with a tiny headless mpv still image and
+  reported through `RuntimeInfo.webpSupported`; mpv exposes the WebP option even
+  when its FFmpeg build lacks the `libwebp` encoder, so option presence alone is
+  not proof.
 
 ### Folder browser
 
@@ -303,7 +312,9 @@ Manual smoke test for playback/capture changes:
    play/pause icon; tooltips should disappear when the pointer leaves even if
    the button still has keyboard focus.
 3. Capture with `s` and `S`; verify the preview frame and the saved file match,
-   including ASS styling/PGS bitmaps, and that collision suffixes appear.
+   including ASS styling/PGS bitmaps, and that collision suffixes appear. Try
+   JPEG, PNG and (when offered) WebP; confirm the saved bytes really are the
+   selected format and that quality/compression changes the file size.
 4. Switch **Render path** / **Cache profile**, restart the app, and confirm the
    runtime row, surface and capture still work; the saved image
    must remain native resolution.

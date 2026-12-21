@@ -23,6 +23,7 @@ function fallbackRuntime(): RuntimeInfo {
     totalMemoryMb: null,
     logicalCpus,
     thumbnailConcurrency: thumbnailConcurrencyFor(logicalCpus, null),
+    webpSupported: false,
   };
 }
 

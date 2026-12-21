@@ -149,6 +149,7 @@ pub enum PlayerEvent {
 pub enum OutputFormat {
     Png,
     Jpg,
+    Webp,
 }
 
 impl OutputFormat {
@@ -156,6 +157,17 @@ impl OutputFormat {
         match self {
             Self::Png => "png",
             Self::Jpg => "jpg",
+            Self::Webp => "webp",
+        }
+    }
+
+    /// mpv's image-writer format name (also the extension `screenshot-to-file`
+    /// uses to infer the encoder).
+    pub fn mpv_format(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpg => "jpg",
+            Self::Webp => "webp",
         }
     }
 }
@@ -174,6 +186,8 @@ pub struct CaptureOptions {
     pub png_compression: i64,
     #[serde(default = "default_jpeg_quality")]
     pub jpeg_quality: i64,
+    #[serde(default = "default_webp_quality")]
+    pub webp_quality: i64,
     #[serde(default)]
     pub high_bit_depth: bool,
     #[serde(default = "default_true")]
@@ -183,11 +197,15 @@ pub struct CaptureOptions {
 }
 
 fn default_png_compression() -> i64 {
-    6
+    3
 }
 
 fn default_jpeg_quality() -> i64 {
-    92
+    95
+}
+
+fn default_webp_quality() -> i64 {
+    90
 }
 
 fn default_true() -> bool {
@@ -241,4 +259,6 @@ pub struct RuntimeInfo {
     pub logical_cpus: u32,
     /// Automatic number of folder-thumbnail probes allowed to run at once.
     pub thumbnail_concurrency: u32,
+    /// Whether this libmpv build can encode WebP screenshots.
+    pub webp_supported: bool,
 }

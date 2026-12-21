@@ -115,7 +115,7 @@ export type PlayerEvent =
   | { event: "captureComplete"; data: CaptureResult }
   | { event: "error"; data: PlayerError };
 
-export type OutputFormat = "png" | "jpg";
+export type OutputFormat = "png" | "jpg" | "webp";
 /** Native render surface: Auto prefers D3D11 on Windows and falls back to OpenGL. */
 export type RenderPath = "auto" | "d3d11" | "opengl";
 /** Demuxer cache size; Auto scales with installed memory. */
@@ -129,6 +129,8 @@ export interface OutputSettings {
   pngCompression: number;
   /** 1 .. 100. */
   jpegQuality: number;
+  /** 1 .. 100. Only offered when libmpv can encode WebP. */
+  webpQuality: number;
   highBitDepth: boolean;
   tagColorspace: boolean;
   overwrite: boolean;
@@ -148,6 +150,7 @@ export interface CaptureOptions {
   format: OutputFormat;
   pngCompression: number;
   jpegQuality: number;
+  webpQuality: number;
   highBitDepth: boolean;
   tagColorspace: boolean;
   overwrite: boolean;
@@ -177,6 +180,8 @@ export interface RuntimeInfo {
   logicalCpus: number;
   /** Automatic number of concurrent folder-thumbnail probes. */
   thumbnailConcurrency: number;
+  /** True when this libmpv build can encode WebP screenshots. */
+  webpSupported: boolean;
 }
 
 export interface UpdateCheck {

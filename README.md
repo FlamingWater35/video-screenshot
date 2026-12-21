@@ -86,7 +86,7 @@ second `ffmpeg -ss`.
   PTS), not `frame_index / fps`, so VFR screen recordings and mixed-cadence
   anime stay correct. `{frame}` is documented as the *estimated* frame.
 - **HDR-aware output**: HDR10/HLG sources are tone-mapped for SDR
-  (`tone-mapping=spline`), and PNG/JPEG output tags the colorspace when enabled.
+  (`tone-mapping=spline`), and PNG/JPEG/WebP output tags the colorspace when enabled.
 - **A usable workbench**: drag and drop, subtitle/audio track pickers, external
   subtitle loading, variable speed with a one-click reset, collapsible
   settings, remappable shortcuts and toast feedback with a one-click **Show in
@@ -124,8 +124,8 @@ Open the drawer with **Settings** or `c`. Changes are saved as you make them.
 
 | Setting | Default | Description |
 | :--- | :--- | :--- |
-| **Format** | PNG | PNG is lossless and pixel-exact; JPEG trades a little quality for a much smaller file. |
-| **Compression / Quality** | 3 / 95 | PNG compression `0–9` (encode time vs. size); JPEG quality `1–100`. |
+| **Format** | JPEG | JPEG is small and visually intact at high quality; WebP is smaller still (shown when libmpv has the WebP encoder); PNG is lossless and pixel-exact. |
+| **Compression / Quality** | PNG 3, JPEG 95, WebP 90 | PNG compression `0–9` (encode time vs. size); JPEG and WebP quality `1–100`. |
 | **High bit depth** | Off | Keep 10/12-bit samples in the PNG instead of converting to 8-bit. Viewers without HDR support may show it darker. |
 | **Tag colorspace** | On | Embed the sRGB/BT.709 profile so the file opens with the colours you saw. |
 | **Folder** | `Pictures/VideoScreenshot` | Where captures are written. Created if missing. |

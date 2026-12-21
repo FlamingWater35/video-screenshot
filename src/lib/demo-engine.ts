@@ -194,7 +194,7 @@ function demoFilename(options: CaptureOptions, timestampMs: number): string {
   const stamp = `${pad(Math.floor(seconds / 3600))}-${pad(Math.floor(seconds / 60) % 60)}-${pad(
     Math.floor(seconds) % 60,
   )}.${pad(Math.round((seconds % 1) * 1000), 3)}`;
-  const ext = options.format === "png" ? "png" : "jpg";
+  const ext = options.format;
   const rendered = options.template
     .replaceAll("{video_name}", MEDIA.filename.replace(/\.[^.]+$/, ""))
     .replaceAll("{timestamp}", stamp)

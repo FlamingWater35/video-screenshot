@@ -16,7 +16,7 @@ The product is therefore a small, focused editing bay:
 - open a file (picker, drag & drop, CLI argument),
 - scrub fast, land exactly, step frame by frame,
 - press `s` (raw) or `S` (with subtitles),
-- get a native-resolution PNG/JPG in a template-defined path, with a toast and
+- get a native-resolution PNG, JPEG or WebP (when supported) in a template-defined path, with a toast and
   "Show in folder".
 
 Everything else — settings, keybinds, HDR tone mapping, track selection — serves
@@ -259,13 +259,33 @@ React (Zustand) ⇄ invoke() ⇄ Tauri commands ⇄ Arc<MpvEngine> ⇄ libmpv
    `{video_name}`, `{timestamp}` (`HH-MM-SS.mmm`), `{frame}`,
    `{subs_flag}` (`raw`/`subs`), `{ext}` → sanitize illegal Windows characters →
    ensure extension → append `_1`, `_2`… on collision unless overwrite is on.
-3. Synchronize `screenshot-png-compression` / `screenshot-jpeg-quality`,
-   `screenshot-tag-colorspace`, `screenshot-high-bit-depth`.
-4. `screenshot-to-file <temp> video|subtitles`:
+3. Set `screenshot-format` for the requested format and synchronize
+   `screenshot-png-compression` / `screenshot-jpeg-quality` /
+   `screenshot-webp-quality`, `screenshot-tag-colorspace`,
+   `screenshot-high-bit-depth`.
+4. `screenshot-to-file <temp> video|subtitles`. The temporary file is named
+   `.tmp_<uuid>.<ext>` so mpv can infer the encoder from its extension (a name
+   without the dot silently fell back to the base `screenshot-format`, which is
+   how JPEG captures used to produce PNG bytes).
    - `video` = decoded frame, native resolution, no OSD, no subtitles,
    - `subtitles` = same frame with libass/PGS rendered at native resolution.
-5. Wait until the temp file exists and its size is stable, then rename to the
-   final path (same directory, so the rename is atomic).
+5. Wait until the temp file exists and its size is stable, verify the magic
+   bytes match the requested format (PNG, JPEG or RIFF/WEBP), then rename to
+   the final path (same directory, so the rename is atomic). A mismatched
+   encoder output fails the capture rather than producing a mislabeled file.
+
+### Capture formats and WebP detection
+
+JPEG is the default output (quality 95), small enough for 4K frames where PNG
+is several megabytes. PNG remains the lossless option; its compression level
+only trades deflate CPU time for a modest size reduction. WebP is offered when
+the linked libmpv/FFmpeg actually has the `libwebp` encoder. mpv lists `webp`
+in `screenshot-format` regardless of encoder availability, so capability is
+detected by encoding a 2×2 PPM still through a one-shot headless mpv instance
+and checking for RIFF/WEBP magic; the result is cached in a `OnceLock`, prewarmed
+in the background during app setup, and exposed as `RuntimeInfo.webpSupported`.
+Hydration ignores a persisted WebP format when the runtime cannot encode it and
+falls back to JPEG.
 
 ### Rendering, cache and seeking policy
 
@@ -429,8 +449,10 @@ dark tile, amber viewfinder corners around a frame with a lens.
 - Persisted via `tauri-plugin-store` (`settings.json`) with a localStorage
   fallback in the browser; a single versioned key
   (`video-screenshot.settings.v1`).
-- Output: PNG/JPEG, compression/quality sliders, folder picker, template with
-  token chips and live preview, high-bit-depth and colorspace tagging.
+- Output: JPEG (default, quality 95), PNG (lossless, compression 0–9), and WebP
+  (quality 90, shown only when `RuntimeInfo.webpSupported`), with quality /
+  compression sliders, folder picker, template with token chips and live
+  preview, high-bit-depth and colorspace tagging.
 - Performance: Windows render path (Auto / Direct3D 11 / OpenGL), hardware
   decoding, cache profile (Auto / Low / Balanced / Generous) with the resolved
   profile, RAM and budget shown, Linux-only safe graphics note, and runtime info
@@ -561,6 +583,21 @@ without a pending-number badge, and clears the highlight shortly after the
 burst ends; the bridge filters mpv's transient `paused:false` reports while
 `stepDirection` is set. Typecheck, 48 Vitest tests, production build, Prettier,
 cargo check/clippy/rustfmt and Rust tests pass.
+
+The capture-format fix and WebP support were checked live on Windows with real
+libmpv against a 1920×1080 60 fps H.264 clip. `get_runtime_info` reported
+`webpSupported: true` after the one-shot still-image probe; the Output tab
+offered PNG, JPEG and WebP with JPEG selected by default (quality 95). Selecting
+WebP changed the preview to `.webp` and the slider to WebP quality 90; the
+capture button then wrote `verify_00-00-00.000_raw.webp` (413 KB) with real
+RIFF/WEBP magic. Direct captures of the same frame produced JPEG (magic
+`ff d8 ff`) at 345 KB for q80 and 716 KB for q95, PNG at 6.24 MB for
+compression 0 and 3.29 MB for compression 9, and WebP (magic `RIFF…WEBP`) at
+260 KB for q80 and 612 KB for q95, all at 1920×1080 with the requested extension.
+The temp files were renamed cleanly with no leftovers. The WebP-unavailable UI
+fallback is covered by the settings-store test (persisted `webp` normalizes to
+`jpg` when `webpSupported` is false). 52 Vitest tests, 18 Rust library tests,
+typecheck, production build, clippy and Prettier all pass.
 
 Not verifiable in this environment, tracked explicitly:
 

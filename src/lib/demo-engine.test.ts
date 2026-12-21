@@ -10,6 +10,7 @@ const OPTIONS: CaptureOptions = {
   format: "png",
   pngCompression: 6,
   jpegQuality: 92,
+  webpQuality: 90,
   highBitDepth: false,
   tagColorspace: true,
   overwrite: false,
@@ -72,6 +73,18 @@ describe("DemoEngine", () => {
 
     expect(result.mode).toBe("raw");
     expect(result.filename.endsWith("_raw.jpg")).toBe(true);
+  });
+
+  it("writes WebP captures with the webp extension", async () => {
+    collect();
+
+    const result = await demoEngine.capture({
+      ...OPTIONS,
+      includeSubtitles: false,
+      format: "webp",
+    });
+
+    expect(result.filename.endsWith("_raw.webp")).toBe(true);
   });
 
   it("brackets a seek with seeking true/false and reports its settled id", () => {

@@ -364,6 +364,11 @@ impl MpvEngine {
         Ok(())
     }
 
+    pub fn set_string(&self, name: &str, value: &str) -> Result<(), AppError> {
+        self.mpv.set_property(name, value)?;
+        Ok(())
+    }
+
     pub fn set_flag(&self, name: &str, value: bool) -> Result<(), AppError> {
         self.mpv.set_property(name, value)?;
         Ok(())

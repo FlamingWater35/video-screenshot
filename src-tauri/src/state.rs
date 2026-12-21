@@ -78,6 +78,7 @@ impl AppState {
             total_memory_mb: total_memory.map(|bytes| bytes / (1024 * 1024)),
             logical_cpus: logical_cpus as u32,
             thumbnail_concurrency,
+            webp_supported: engine.is_some() && crate::engine::capture::webp_supported(),
         }
     }
 }

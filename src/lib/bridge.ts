@@ -79,6 +79,7 @@ export async function getRuntimeInfo(): Promise<RuntimeInfo> {
       totalMemoryMb,
       logicalCpus,
       thumbnailConcurrency: thumbnailConcurrencyFor(logicalCpus, totalMemoryMb),
+      webpSupported: true,
     };
   }
 

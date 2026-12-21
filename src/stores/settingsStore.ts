@@ -67,9 +67,10 @@ interface SettingsStore {
 const defaultOutput = (directory: string): OutputSettings => ({
   directory,
   template: DEFAULT_TEMPLATE,
-  format: "png",
+  format: "jpg",
   pngCompression: 3,
   jpegQuality: 95,
+  webpQuality: 90,
   highBitDepth: false,
   tagColorspace: true,
   overwrite: false,
@@ -89,6 +90,15 @@ function mergeKeybinds(persisted?: Partial<KeybindMap>): KeybindMap {
     merged[action] = Array.isArray(override) && override.length > 0 ? override : combos;
   }
   return merged;
+}
+
+function normalizeOutputFormat(
+  format: OutputFormat | undefined,
+  webpSupported: boolean,
+): OutputFormat {
+  if (format === "png" || format === "jpg") return format;
+  if (format === "webp" && webpSupported) return "webp";
+  return "jpg";
 }
 
 export const useSettingsStore = create<SettingsStore>((set, get) => ({
@@ -113,7 +123,12 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
       demoMode: runtime.demo,
       platform: runtime.platform,
       runtime,
-      output: { ...defaultOutput(directory), ...persisted?.output, directory },
+      output: {
+        ...defaultOutput(directory),
+        ...persisted?.output,
+        format: normalizeOutputFormat(persisted?.output?.format, runtime.webpSupported),
+        directory,
+      },
       playback: {
         hwdec: persistedPlayback?.hwdec ?? defaultPlayback.hwdec,
         renderPath: normalizeRenderPath(persistedPlayback?.renderPath),
@@ -192,6 +207,7 @@ export function buildCaptureOptions(includeSubtitles: boolean): CaptureOptions {
     format: output.format,
     pngCompression: output.pngCompression,
     jpegQuality: output.jpegQuality,
+    webpQuality: output.webpQuality,
     highBitDepth: output.highBitDepth,
     tagColorspace: output.tagColorspace,
     overwrite: output.overwrite,

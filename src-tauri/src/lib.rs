@@ -95,12 +95,21 @@ pub fn run() {
                 .map(|dir| dir.join("VideoScreenshot"))
                 .unwrap_or_else(|_| PathBuf::from("."));
 
+            let can_capture = engine.is_ok();
             app.manage(AppState::new(
                 engine,
                 default_output_dir,
                 safe_graphics_recommended,
                 config,
             ));
+
+            // Probe WebP encoder support in the background while the window
+            // boots, so the first runtime-info call rarely waits for it.
+            if can_capture {
+                std::thread::spawn(|| {
+                    let _ = crate::engine::capture::webp_supported();
+                });
+            }
 
             Ok(())
         })
